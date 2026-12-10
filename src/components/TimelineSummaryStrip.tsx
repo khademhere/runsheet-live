@@ -1,0 +1,89 @@
+import { PanelRightOpen } from 'lucide-react';
+import { DrawerMode, EventTimingSummary, RunSheetEvent } from '../types/runsheet';
+
+interface TimelineSummaryStripProps {
+  event: RunSheetEvent;
+  summary: EventTimingSummary;
+  drawerMode: DrawerMode;
+  onOpenInspector: () => void;
+}
+
+export function TimelineSummaryStrip({
+  event,
+  summary,
+  drawerMode,
+  onOpenInspector,
+}: TimelineSummaryStripProps) {
+  const bufferLabel = summary.isOverHardStop
+    ? `${Math.abs(summary.bufferMinutes)}m over hard stop`
+    : `${summary.bufferMinutes}m buffer`;
+
+  return (
+    <section
+      aria-label="Event schedule summary"
+      className="rounded-xl border border-slate-800/90 bg-[#0E131D] px-4 py-3.5 sm:px-5 sm:py-4"
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-50 leading-snug text-balance">
+            {event.title}
+          </h1>
+          <p className="mt-0.5 text-xs sm:text-[13px] text-slate-400 truncate">{event.venue}</p>
+        </div>
+
+        {drawerMode === 'closed' && (
+          <button
+            type="button"
+            onClick={onOpenInspector}
+            className="hidden lg:inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-700/80 bg-[#141B29] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+          >
+            <PanelRightOpen className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+            <span>Open Inspector</span>
+          </button>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-slate-800/80 pt-3 text-xs sm:text-[13px] text-slate-300">
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span className="text-slate-400">Window</span>
+          <span className="tabular-clock font-semibold text-slate-100">
+            {summary.startTime} – {summary.projectedEndTime}
+          </span>
+          <span className="tabular-clock text-slate-400">({summary.totalDurationMinutes} min)</span>
+        </div>
+
+        <span aria-hidden="true" className="text-slate-700">
+          ·
+        </span>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span className="tabular-clock font-semibold text-slate-100">
+            {summary.totalSegments}
+          </span>
+          <span className="text-slate-400">segments</span>
+          {summary.cutSegments > 0 && (
+            <span className="text-slate-500">({summary.cutSegments} cut)</span>
+          )}
+        </div>
+
+        <span aria-hidden="true" className="text-slate-700">
+          ·
+        </span>
+
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span className="text-slate-400">Venue Hard Stop</span>
+          <span className="tabular-clock font-semibold text-amber-300">
+            {summary.hardStopTime}
+          </span>
+          <span
+            className={`tabular-clock font-medium ${
+              summary.isOverHardStop ? 'text-rose-400' : 'text-emerald-400'
+            }`}
+          >
+            ({bufferLabel})
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}

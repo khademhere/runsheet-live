@@ -1,0 +1,6 @@
+{
+  "name": "RunSheet Live",
+  "description": "High-contrast dark-mode live backstage cue desk, delay recalculator, and crew recovery console for university event organizers, cultural clubs, MCs, AV teams, and videographers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
