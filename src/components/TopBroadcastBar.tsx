@@ -1,32 +1,60 @@
 import { AlertTriangle, ChevronDown, Clock, Radio } from 'lucide-react';
-import { DrawerMode, RunSheetEvent } from '../types/runsheet';
-import { formatShowClock } from '../utils/schedule';
+import {
+  DrawerMode,
+  EventTimingSummary,
+  RunSheetEvent,
+  ScheduleDriftInfo,
+} from '../types/runsheet';
 
 interface TopBroadcastBarProps {
   events: RunSheetEvent[];
   activeEvent: RunSheetEvent;
+  showClockText: string;
+  demoMode: boolean;
+  drift: ScheduleDriftInfo;
+  summary: EventTimingSummary;
   drawerMode: DrawerMode;
   onSelectEvent: (eventId: string) => void;
+  onToggleDemoMode: () => void;
   onToggleDisruption: () => void;
 }
+
+const DRIFT_STYLES: Record<ScheduleDriftInfo['severity'], string> = {
+  'on-time': 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300',
+  ahead: 'border-cyan-500/40 bg-cyan-500/12 text-cyan-200',
+  'behind-warn': 'border-amber-500/50 bg-amber-500/15 text-amber-200',
+  'behind-critical': 'border-red-500/65 bg-red-500/20 text-red-200',
+};
+
+const DRIFT_DOT_STYLES: Record<ScheduleDriftInfo['severity'], string> = {
+  'on-time': 'bg-emerald-400',
+  ahead: 'bg-cyan-400',
+  'behind-warn': 'bg-amber-400',
+  'behind-critical': 'bg-red-400 animate-broadcast-pulse',
+};
 
 export function TopBroadcastBar({
   events,
   activeEvent,
+  showClockText,
+  demoMode,
+  drift,
+  summary,
   drawerMode,
   onSelectEvent,
+  onToggleDemoMode,
   onToggleDisruption,
 }: TopBroadcastBarProps) {
-  const showClock = formatShowClock(activeEvent.startTime);
   const isDisruptionOpen = drawerMode === 'disruption';
+  const isOverHardStop = summary.isOverHardStop;
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0A0E16]/95 backdrop-blur-md">
-      <div className="mx-auto max-w-[1440px] px-3 py-2 sm:px-5 lg:px-6 lg:py-2.5">
-        {/* Desktop single-row broadcast desk layout */}
-        <div className="hidden lg:flex items-center justify-between gap-4">
+      <div className="mx-auto max-w-[1440px] px-3 py-1.5 sm:px-5 lg:px-6 lg:py-2.5">
+        {/* Desktop Single-Row Broadcast Desk */}
+        <div className="hidden lg:flex items-center justify-between gap-3">
           {/* Left: Brand mark & Event Switcher */}
-          <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center gap-2.5 shrink-0">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700/80 bg-[#121927] text-emerald-400">
                 <Radio className="h-4.5 w-4.5" aria-hidden="true" />
@@ -36,10 +64,7 @@ export function TopBroadcastBar({
                   RunSheet Live
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-emerald-400"
-                  />
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                   <span>Backstage Cue Desk</span>
                 </div>
               </div>
@@ -47,7 +72,7 @@ export function TopBroadcastBar({
 
             <div className="h-7 w-px bg-slate-800 shrink-0" aria-hidden="true" />
 
-            <div className="relative min-w-[260px] max-w-[380px] flex-1">
+            <div className="relative min-w-[200px] max-w-[300px] xl:max-w-[340px] flex-1">
               <label htmlFor="event-switcher-desktop" className="sr-only">
                 Select campus event
               </label>
@@ -56,7 +81,7 @@ export function TopBroadcastBar({
                 aria-label="Select campus event"
                 value={activeEvent.id}
                 onChange={(e) => onSelectEvent(e.target.value)}
-                className="h-10 w-full appearance-none rounded-lg border border-slate-700/80 bg-[#111722] pl-3 pr-9 text-sm font-medium text-slate-100 transition-colors hover:border-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 truncate cursor-pointer"
+                className="h-10 w-full appearance-none rounded-lg border border-slate-700/80 bg-[#111722] pl-3 pr-8 text-sm font-medium text-slate-100 transition-colors hover:border-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 truncate cursor-pointer"
               >
                 {events.map((ev) => (
                   <option key={ev.id} value={ev.id} className="bg-[#0F141E] text-slate-100">
@@ -71,35 +96,92 @@ export function TopBroadcastBar({
             </div>
           </div>
 
-          {/* Right: Broadcast Show Clock, Schedule Drift, Hard Stop, Disruption CTA */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div
-              className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-[#070A10] px-3.5 py-1.5"
-              aria-label={`Show clock ${showClock}`}
-            >
-              <Clock className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
-              <span className="tabular-clock text-lg font-bold tracking-wider text-slate-50 whitespace-nowrap">
-                {showClock}
-              </span>
+          {/* Right: Live Clock + Demo Toggle + Drift + Hard Stop + Disruption CTA */}
+          <div className="flex items-center gap-2 xl:gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#070A10] px-2.5 py-1">
+              <div
+                className="flex items-center gap-2 pr-1"
+                aria-label={`Show clock ${showClockText}${demoMode ? ' simulated' : ' real time'}`}
+              >
+                <Clock className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <span className="tabular-clock text-base xl:text-lg font-bold tracking-wider text-slate-50 whitespace-nowrap">
+                  {showClockText}
+                </span>
+                {demoMode && (
+                  <span className="rounded bg-cyan-500/20 border border-cyan-400/45 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-cyan-200 whitespace-nowrap">
+                    SIM
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onToggleDemoMode}
+                aria-pressed={demoMode}
+                aria-label="Toggle Demo Mode simulated clock"
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+                  demoMode
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                    : 'border-slate-700/80 bg-[#121825] text-slate-400 hover:text-slate-200 hover:border-slate-600'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    demoMode ? 'bg-cyan-300' : 'bg-slate-500'
+                  }`}
+                />
+                <span>Demo Mode</span>
+              </button>
             </div>
 
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-300 whitespace-nowrap shrink-0">
-              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              On Time
+            <span
+              data-testid="schedule-drift-badge"
+              className={`tabular-clock inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${DRIFT_STYLES[drift.severity]}`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${DRIFT_DOT_STYLES[drift.severity]}`}
+              />
+              {drift.label}
             </span>
 
-            <span className="inline-flex items-center rounded-lg border border-slate-700/80 bg-[#121824] px-3 py-1.5 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0">
-              <span className="text-slate-400 mr-1.5">Hard Stop:</span>
-              <span className="tabular-clock font-semibold text-amber-300">
-                {activeEvent.hardStopTime}
+            {isOverHardStop ? (
+              <span
+                data-testid="hard-stop-badge"
+                className="tabular-clock inline-flex items-center gap-1.5 rounded-lg border border-red-500/75 bg-red-600/25 px-2.5 py-1.5 text-xs font-bold text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.28)] whitespace-nowrap shrink-0"
+              >
+                <AlertTriangle
+                  className="h-3.5 w-3.5 text-amber-300 animate-broadcast-pulse shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  OVER HARD STOP +{summary.overrunMinutes}m • Ends {summary.projectedEndTime}
+                </span>
               </span>
-            </span>
+            ) : (
+              <span
+                data-testid="hard-stop-badge"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#121824] px-2.5 py-1.5 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0"
+              >
+                <span className="text-slate-400">Hard Stop:</span>
+                <span className="tabular-clock font-semibold text-amber-300">
+                  {activeEvent.hardStopTime}
+                </span>
+                <span className="text-slate-600" aria-hidden="true">
+                  •
+                </span>
+                <span className="tabular-clock text-slate-300">
+                  Ends {summary.projectedEndTime}
+                </span>
+              </span>
+            )}
 
             <button
               type="button"
               onClick={onToggleDisruption}
               aria-expanded={isDisruptionOpen}
-              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
                 isDisruptionOpen
                   ? 'border-red-400/80 bg-red-600 text-white shadow-[0_0_16px_rgba(220,38,38,0.35)]'
                   : 'border-amber-500/60 bg-gradient-to-r from-amber-600 to-red-600 text-white hover:from-amber-500 hover:to-red-500'
@@ -111,9 +193,10 @@ export function TopBroadcastBar({
           </div>
         </div>
 
-        {/* Mobile & Tablet compact two-row broadcast bar (<= 112px tall) */}
+        {/* Mobile & Tablet Compact Header */}
         <div className="flex flex-col gap-1.5 lg:hidden">
-          <div className="flex items-center justify-between gap-2 min-h-[40px]">
+          {/* Row 1: Brand + Live Clock (+ SIM) + Disruption */}
+          <div className="flex items-center justify-between gap-2 min-h-[38px]">
             <div className="flex items-center gap-2 min-w-0">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/80 bg-[#121927] text-emerald-400 shrink-0">
                 <Radio className="h-4 w-4" aria-hidden="true" />
@@ -132,21 +215,26 @@ export function TopBroadcastBar({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <div
-                className="flex items-center rounded-md border border-slate-800 bg-[#070A10] px-2 py-1"
-                aria-label={`Show clock ${showClock}`}
+                className="flex items-center gap-1 rounded-md border border-slate-800 bg-[#070A10] px-2 py-1"
+                aria-label={`Show clock ${showClockText}${demoMode ? ' simulated' : ' real time'}`}
               >
-                <span className="tabular-clock text-sm font-bold tracking-wide text-slate-50 whitespace-nowrap">
-                  {showClock}
+                <span className="tabular-clock text-[13px] font-bold tracking-wide text-slate-50 whitespace-nowrap">
+                  {showClockText}
                 </span>
+                {demoMode && (
+                  <span className="rounded bg-cyan-500/20 px-1 py-0.5 text-[9px] font-bold text-cyan-200 leading-none">
+                    SIM
+                  </span>
+                )}
               </div>
 
               <button
                 type="button"
                 onClick={onToggleDisruption}
                 aria-expanded={isDisruptionOpen}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+                className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
                   isDisruptionOpen
                     ? 'border-red-400/80 bg-red-600 text-white'
                     : 'border-amber-500/60 bg-gradient-to-r from-amber-600 to-red-600 text-white hover:from-amber-500 hover:to-red-500'
@@ -158,7 +246,8 @@ export function TopBroadcastBar({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Row 2: Event Switcher + Demo Mode Toggle */}
+          <div className="flex items-center gap-1.5">
             <div className="relative min-w-0 flex-1">
               <label htmlFor="event-switcher-mobile" className="sr-only">
                 Select campus event
@@ -168,7 +257,7 @@ export function TopBroadcastBar({
                 aria-label="Select campus event"
                 value={activeEvent.id}
                 onChange={(e) => onSelectEvent(e.target.value)}
-                className="h-10 w-full appearance-none rounded-lg border border-slate-700/80 bg-[#111722] pl-2.5 pr-7 text-xs font-medium text-slate-100 truncate cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+                className="h-9 w-full appearance-none rounded-lg border border-slate-700/80 bg-[#111722] pl-2.5 pr-7 text-xs font-medium text-slate-100 truncate cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
               >
                 {events.map((ev) => (
                   <option key={ev.id} value={ev.id} className="bg-[#0F141E] text-slate-100">
@@ -182,16 +271,59 @@ export function TopBroadcastBar({
               />
             </div>
 
-            <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
-              On Time
+            <button
+              type="button"
+              onClick={onToggleDemoMode}
+              aria-pressed={demoMode}
+              aria-label="Toggle Demo Mode simulated clock"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+                demoMode
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-slate-700/80 bg-[#121825] text-slate-400'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  demoMode ? 'bg-cyan-300' : 'bg-slate-500'
+                }`}
+              />
+              <span>Demo Mode</span>
+            </button>
+          </div>
+
+          {/* Row 3: Compact Drift & Hard-Stop Telemetry Strip */}
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span
+              className={`tabular-clock inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold whitespace-nowrap shrink-0 ${DRIFT_STYLES[drift.severity]}`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${DRIFT_DOT_STYLES[drift.severity]}`}
+              />
+              {drift.label}
             </span>
 
-            <span className="inline-flex items-center rounded-md border border-slate-700/80 bg-[#121824] px-2 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0">
-              <span className="text-slate-400 mr-1">Hard Stop:</span>
-              <span className="tabular-clock font-semibold text-amber-300">
-                {activeEvent.hardStopTime}
+            {isOverHardStop ? (
+              <span className="tabular-clock inline-flex items-center gap-1 rounded-md border border-red-500/75 bg-red-600/25 px-2 py-0.5 font-bold text-red-100 truncate">
+                <AlertTriangle
+                  className="h-3 w-3 text-amber-300 animate-broadcast-pulse shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  OVER HARD STOP +{summary.overrunMinutes}m • Ends {summary.projectedEndTime}
+                </span>
               </span>
-            </span>
+            ) : (
+              <span className="tabular-clock inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-[#121824] px-2 py-0.5 text-slate-300 truncate">
+                <span className="text-slate-400">Hard Stop:</span>
+                <span className="font-semibold text-amber-300">{activeEvent.hardStopTime}</span>
+                <span className="text-slate-600" aria-hidden="true">
+                  •
+                </span>
+                <span>Ends {summary.projectedEndTime}</span>
+              </span>
+            )}
           </div>
         </div>
       </div>

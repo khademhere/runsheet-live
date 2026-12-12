@@ -16,6 +16,8 @@ export interface RunSheetEvent {
   venue: string;
   startTime: string; // HH:MM (24-hour)
   hardStopTime: string; // HH:MM (24-hour)
+  /** Original planned total duration of non-CUT segments (used as baseline for Schedule Drift) */
+  baselineDurationMinutes?: number;
   cues: CueItem[];
 }
 
@@ -25,6 +27,7 @@ export interface ComputedCue extends CueItem {
   endTime: string; // HH:MM
   startMinutes: number;
   endMinutes: number;
+  isPastHardStop: boolean;
 }
 
 export interface EventTimingSummary {
@@ -36,8 +39,35 @@ export interface EventTimingSummary {
   cutSegments: number;
   completedSegments: number;
   totalDurationMinutes: number;
+  baselineDurationMinutes: number;
+  driftMinutes: number; // positive = behind schedule, negative = ahead of schedule
   bufferMinutes: number; // positive = finishes before hard stop, negative = overrun
+  overrunMinutes: number; // 0 when on/before hard stop, positive when past hard stop
   isOverHardStop: boolean;
+}
+
+export interface EventLiveRuntime {
+  /** Elapsed whole seconds into the currently ON AIR cue */
+  activeCueElapsedSeconds: number;
+  /** Rehearsal pause toggle for the active timer and simulated clock */
+  isPaused: boolean;
+  /** Timestamp (ms) of the last saved tick so refresh preserves live progress */
+  lastTickAtMs: number;
+}
+
+export type DriftSeverity = 'on-time' | 'ahead' | 'behind-warn' | 'behind-critical';
+
+export interface ScheduleDriftInfo {
+  driftMinutes: number;
+  label: string;
+  severity: DriftSeverity;
+}
+
+export interface CountdownDisplay {
+  display: string; // MM:SS or +MM:SS when overtime
+  isOvertime: boolean;
+  remainingSeconds: number; // negative when overtime
+  overtimeSeconds: number; // 0 when not overtime
 }
 
 export type DrawerMode = 'closed' | 'cue' | 'disruption';
@@ -45,6 +75,8 @@ export type DrawerMode = 'closed' | 'cue' | 'disruption';
 export interface PersistedRunSheetState {
   version: number;
   activeEventId: string;
+  demoMode: boolean;
   selectedCueIdByEvent: Record<string, string>;
+  liveRuntimeByEvent: Record<string, EventLiveRuntime>;
   events: RunSheetEvent[];
 }

@@ -1,4 +1,4 @@
-import { ChevronRight, Mic, SlidersHorizontal, Video } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Mic, SlidersHorizontal, Video } from 'lucide-react';
 import { ComputedCue } from '../types/runsheet';
 import { StatusBadge } from './StatusBadge';
 
@@ -14,10 +14,14 @@ export function CueCard({ cue, isSelected, onSelect }: CueCardProps) {
   const isNextUp = cue.status === 'NEXT UP';
   const isDone = cue.status === 'DONE';
   const isCut = cue.status === 'CUT';
+  const isPastHardStop = cue.isPastHardStop;
 
   let surfaceClass =
     'bg-[#0E131D] border-slate-800/90 hover:border-slate-700 hover:bg-[#111723]';
-  if (isOnAir) {
+  if (isPastHardStop) {
+    surfaceClass =
+      'bg-red-950/20 border-red-500/60 hover:border-red-400/80 hover:bg-red-950/30';
+  } else if (isOnAir) {
     surfaceClass =
       'bg-emerald-950/20 border-emerald-500/45 hover:border-emerald-400/65 hover:bg-emerald-950/30';
   } else if (isNextUp) {
@@ -32,9 +36,11 @@ export function CueCard({ cue, isSelected, onSelect }: CueCardProps) {
   }
 
   const selectedRingClass = isSelected
-    ? isOnAir
-      ? 'ring-2 ring-emerald-400/80 border-emerald-400/90 bg-emerald-950/30 opacity-100'
-      : 'ring-2 ring-cyan-400/80 border-cyan-400/80 bg-[#131C2B] opacity-100'
+    ? isPastHardStop
+      ? 'ring-2 ring-red-400/80 border-red-400/90 bg-red-950/30 opacity-100'
+      : isOnAir
+        ? 'ring-2 ring-emerald-400/80 border-emerald-400/90 bg-emerald-950/30 opacity-100'
+        : 'ring-2 ring-cyan-400/80 border-cyan-400/80 bg-[#131C2B] opacity-100'
     : '';
 
   const timeRangeLabel = isCut ? `Cut @ ${cue.startTime}` : `${cue.startTime} – ${cue.endTime}`;
@@ -44,22 +50,24 @@ export function CueCard({ cue, isSelected, onSelect }: CueCardProps) {
       type="button"
       onClick={() => onSelect(cue.id)}
       aria-pressed={isSelected}
-      aria-label={`Cue ${cueNumber}, ${timeRangeLabel}, ${cue.title}, ${cue.durationMinutes} minutes, status ${cue.status}`}
+      aria-label={`Cue ${cueNumber}, ${timeRangeLabel}, ${cue.title}, ${cue.durationMinutes} minutes, status ${cue.status}${isPastHardStop ? ', past hard stop' : ''}`}
       className={`group block w-full rounded-xl border p-3.5 sm:p-4 text-left transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${surfaceClass} ${selectedRingClass}`}
     >
-      {/* Top Row: Time Window + Duration Pill + Status Badge */}
+      {/* Top Row: Time Window + Duration Pill + Hard-Stop Flag + Status Badge */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="tabular-clock text-xs font-semibold text-slate-500">{cueNumber}</span>
           <span
             className={`tabular-clock text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap ${
-              isOnAir
-                ? 'text-emerald-300'
-                : isNextUp
-                  ? 'text-cyan-300'
-                  : isCut
-                    ? 'text-slate-400 line-through'
-                    : 'text-slate-100'
+              isPastHardStop
+                ? 'text-red-300'
+                : isOnAir
+                  ? 'text-emerald-300'
+                  : isNextUp
+                    ? 'text-cyan-300'
+                    : isCut
+                      ? 'text-slate-400 line-through'
+                      : 'text-slate-100'
             }`}
           >
             {timeRangeLabel}
@@ -69,7 +77,13 @@ export function CueCard({ cue, isSelected, onSelect }: CueCardProps) {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          {isPastHardStop && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-red-500/65 bg-red-600/20 px-2 py-0.5 text-[10px] font-bold tracking-wide text-red-200 whitespace-nowrap">
+              <AlertTriangle className="h-3 w-3 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>PAST HARD STOP</span>
+            </span>
+          )}
           <StatusBadge status={cue.status} />
           <ChevronRight
             aria-hidden="true"

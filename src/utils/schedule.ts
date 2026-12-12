@@ -29,14 +29,15 @@ export function parseTimeToMinutes(timeStr: string): number {
  * Safely wraps around midnight.
  */
 export function formatMinutesToHHMM(totalMinutes: number): string {
-  const normalized = ((Math.round(totalMinutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  const normalized =
+    ((Math.round(totalMinutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
   const hours = Math.floor(normalized / 60);
   const minutes = normalized % 60;
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
 }
 
 /**
- * Formats an event's static broadcast clock readout ("HH:MM:00") for the top bar.
+ * Formats an event's static broadcast clock readout ("HH:MM:00").
  */
 export function formatShowClock(timeStr: string): string {
   const normalized = formatMinutesToHHMM(parseTimeToMinutes(timeStr));
@@ -44,12 +45,34 @@ export function formatShowClock(timeStr: string): string {
 }
 
 /**
+ * Computes the effective hard-stop minute offset relative to event start,
+ * supporting late-night events whose hard stop crosses midnight.
+ */
+export function getEffectiveHardStopMinutes(startTime: string, hardStopTime: string): number {
+  const startMinutes = parseTimeToMinutes(startTime);
+  const rawHardStop = parseTimeToMinutes(hardStopTime);
+  return rawHardStop < startMinutes ? rawHardStop + MINUTES_PER_DAY : rawHardStop;
+}
+
+/**
+ * Computes the total duration of all non-CUT cues in an event.
+ */
+export function computeActiveDurationMinutes(event: RunSheetEvent): number {
+  return event.cues.reduce((total, cue) => {
+    if (cue.status === 'CUT') return total;
+    return total + Math.max(0, Math.round(cue.durationMinutes));
+  }, 0);
+}
+
+/**
  * Auto-calculates sequential start/end times for every cue in an event.
- * Cues marked as CUT do not advance the live show clock, so downstream cues
- * shift up cleanly while the CUT cue retains its insertion timestamp.
+ * - DONE cues keep their completed durations/slots.
+ * - CUT cues contribute 0 minutes so downstream segments pull earlier.
+ * - Flags any non-CUT cue whose projected end time crosses past the venue hard-stop.
  */
 export function computeEventSchedule(event: RunSheetEvent): ComputedCue[] {
   let cursor = parseTimeToMinutes(event.startTime);
+  const hardStopMinutes = getEffectiveHardStopMinutes(event.startTime, event.hardStopTime);
 
   return event.cues.map((cue, idx) => {
     const duration = Math.max(0, Math.round(cue.durationMinutes));
@@ -60,6 +83,8 @@ export function computeEventSchedule(event: RunSheetEvent): ComputedCue[] {
       cursor = endMinutes;
     }
 
+    const isPastHardStop = cue.status !== 'CUT' && endMinutes > hardStopMinutes;
+
     return {
       ...cue,
       durationMinutes: duration,
@@ -68,13 +93,14 @@ export function computeEventSchedule(event: RunSheetEvent): ComputedCue[] {
       endTime: formatMinutesToHHMM(endMinutes),
       startMinutes,
       endMinutes,
+      isPastHardStop,
     };
   });
 }
 
 /**
- * Summarizes an event's calculated timing window, segment counts, and buffer
- * relative to the venue hard-stop cutoff.
+ * Summarizes an event's calculated timing window, segment counts, drift vs baseline,
+ * and buffer/overrun relative to the venue hard-stop cutoff.
  */
 export function computeEventSummary(
   event: RunSheetEvent,
@@ -83,8 +109,7 @@ export function computeEventSummary(
   const cues = computedCues ?? computeEventSchedule(event);
   const startMinutes = parseTimeToMinutes(event.startTime);
   const rawHardStop = parseTimeToMinutes(event.hardStopTime);
-  // Support late-night events crossing midnight if hard stop < start time
-  const hardStopMinutes = rawHardStop < startMinutes ? rawHardStop + MINUTES_PER_DAY : rawHardStop;
+  const hardStopMinutes = getEffectiveHardStopMinutes(event.startTime, event.hardStopTime);
 
   let activeSegments = 0;
   let cutSegments = 0;
@@ -103,8 +128,16 @@ export function computeEventSummary(
     }
   }
 
+  const baselineDurationMinutes =
+    typeof event.baselineDurationMinutes === 'number' &&
+    Number.isFinite(event.baselineDurationMinutes)
+      ? Math.round(event.baselineDurationMinutes)
+      : totalDurationMinutes;
+
   const projectedEndMinutes = startMinutes + totalDurationMinutes;
   const bufferMinutes = hardStopMinutes - projectedEndMinutes;
+  const overrunMinutes = bufferMinutes < 0 ? Math.abs(bufferMinutes) : 0;
+  const driftMinutes = totalDurationMinutes - baselineDurationMinutes;
 
   return {
     startTime: formatMinutesToHHMM(startMinutes),
@@ -115,7 +148,10 @@ export function computeEventSummary(
     cutSegments,
     completedSegments,
     totalDurationMinutes,
+    baselineDurationMinutes,
+    driftMinutes,
     bufferMinutes,
+    overrunMinutes,
     isOverHardStop: bufferMinutes < 0,
   };
 }

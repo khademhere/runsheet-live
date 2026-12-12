@@ -1,12 +1,27 @@
 import { SEED_EVENTS } from '../data/seedEvents';
-import { CueItem, CueStatus, PersistedRunSheetState, RunSheetEvent } from '../types/runsheet';
-import { getDefaultSelectedCueId } from './schedule';
+import {
+  CueItem,
+  CueStatus,
+  EventLiveRuntime,
+  PersistedRunSheetState,
+  RunSheetEvent,
+} from '../types/runsheet';
+import {
+  createInitialEventRuntime,
+  reconcileRuntimeOnHydrate,
+  syncNextUpStatuses,
+} from './liveEngine';
+import { computeActiveDurationMinutes, getDefaultSelectedCueId } from './schedule';
 
 export const STORAGE_KEY = 'runsheet_live_state_v1';
-export const STORAGE_VERSION = 1;
+export const STORAGE_VERSION = 2;
 
 const VALID_STATUSES = new Set<CueStatus>(['ON AIR', 'NEXT UP', 'UPCOMING', 'DONE', 'CUT']);
 const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
+
+const SEED_BASELINE_BY_ID: Record<string, number> = Object.fromEntries(
+  SEED_EVENTS.map((ev) => [ev.id, computeActiveDurationMinutes(ev)])
+);
 
 function isValidCue(value: unknown): value is CueItem {
   if (!value || typeof value !== 'object') return false;
@@ -46,46 +61,80 @@ function isValidEvent(value: unknown): value is RunSheetEvent {
   );
 }
 
-export function createDefaultState(): PersistedRunSheetState {
+function isValidRuntime(value: unknown): value is EventLiveRuntime {
+  if (!value || typeof value !== 'object') return false;
+  const rt = value as Record<string, unknown>;
+  return (
+    typeof rt.activeCueElapsedSeconds === 'number' &&
+    Number.isFinite(rt.activeCueElapsedSeconds) &&
+    rt.activeCueElapsedSeconds >= 0 &&
+    typeof rt.isPaused === 'boolean' &&
+    typeof rt.lastTickAtMs === 'number' &&
+    Number.isFinite(rt.lastTickAtMs)
+  );
+}
+
+export function createDefaultState(nowMs: number = Date.now()): PersistedRunSheetState {
   const clonedEvents: RunSheetEvent[] = SEED_EVENTS.map((ev) => ({
     ...ev,
-    cues: ev.cues.map((cue) => ({ ...cue })),
+    baselineDurationMinutes: computeActiveDurationMinutes(ev),
+    cues: syncNextUpStatuses(ev.cues.map((cue) => ({ ...cue }))),
   }));
 
   const selectedCueIdByEvent: Record<string, string> = {};
+  const liveRuntimeByEvent: Record<string, EventLiveRuntime> = {};
   for (const ev of clonedEvents) {
     const defaultCue = getDefaultSelectedCueId(ev);
     if (defaultCue) {
       selectedCueIdByEvent[ev.id] = defaultCue;
     }
+    liveRuntimeByEvent[ev.id] = createInitialEventRuntime(nowMs);
   }
 
   return {
     version: STORAGE_VERSION,
     activeEventId: clonedEvents[0].id,
+    demoMode: true,
     selectedCueIdByEvent,
+    liveRuntimeByEvent,
     events: clonedEvents,
   };
 }
 
 /**
- * Validates and hydrates raw JSON from storage. Falls back safely to preloaded
- * campus events if missing, malformed, or schema-invalid.
+ * Validates and hydrates raw JSON from storage. Backward-compatible with v1 storage
+ * payloads and falls back safely to preloaded campus events if missing or corrupted.
  */
-export function parsePersistedState(raw: string | null): PersistedRunSheetState {
+export function parsePersistedState(
+  raw: string | null,
+  nowMs: number = Date.now()
+): PersistedRunSheetState {
   if (!raw) {
-    return createDefaultState();
+    return createDefaultState(nowMs);
   }
 
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedRunSheetState> | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.events)) {
-      return createDefaultState();
+      return createDefaultState(nowMs);
     }
 
-    const validEvents = parsed.events.filter(isValidEvent);
+    const validEvents = parsed.events.filter(isValidEvent).map((ev) => {
+      const baseline =
+        typeof ev.baselineDurationMinutes === 'number' &&
+        Number.isFinite(ev.baselineDurationMinutes)
+          ? Math.round(ev.baselineDurationMinutes)
+          : (SEED_BASELINE_BY_ID[ev.id] ?? computeActiveDurationMinutes(ev));
+
+      return {
+        ...ev,
+        baselineDurationMinutes: baseline,
+        cues: syncNextUpStatuses(ev.cues),
+      };
+    });
+
     if (validEvents.length === 0) {
-      return createDefaultState();
+      return createDefaultState(nowMs);
     }
 
     const activeEventId =
@@ -94,12 +143,21 @@ export function parsePersistedState(raw: string | null): PersistedRunSheetState 
         ? parsed.activeEventId
         : validEvents[0].id;
 
+    const demoMode = typeof parsed.demoMode === 'boolean' ? parsed.demoMode : true;
+
     const rawSelections =
       parsed.selectedCueIdByEvent && typeof parsed.selectedCueIdByEvent === 'object'
         ? parsed.selectedCueIdByEvent
         : {};
 
+    const rawRuntimes =
+      parsed.liveRuntimeByEvent && typeof parsed.liveRuntimeByEvent === 'object'
+        ? parsed.liveRuntimeByEvent
+        : {};
+
     const selectedCueIdByEvent: Record<string, string> = {};
+    const liveRuntimeByEvent: Record<string, EventLiveRuntime> = {};
+
     for (const ev of validEvents) {
       const candidate = rawSelections[ev.id];
       if (typeof candidate === 'string' && ev.cues.some((c) => c.id === candidate)) {
@@ -108,16 +166,25 @@ export function parsePersistedState(raw: string | null): PersistedRunSheetState 
         const fallback = getDefaultSelectedCueId(ev);
         if (fallback) selectedCueIdByEvent[ev.id] = fallback;
       }
+
+      const candidateRuntime = rawRuntimes[ev.id];
+      if (isValidRuntime(candidateRuntime)) {
+        liveRuntimeByEvent[ev.id] = reconcileRuntimeOnHydrate(candidateRuntime, nowMs);
+      } else {
+        liveRuntimeByEvent[ev.id] = createInitialEventRuntime(nowMs);
+      }
     }
 
     return {
       version: STORAGE_VERSION,
       activeEventId,
+      demoMode,
       selectedCueIdByEvent,
+      liveRuntimeByEvent,
       events: validEvents,
     };
   } catch {
-    return createDefaultState();
+    return createDefaultState(nowMs);
   }
 }
 
@@ -129,7 +196,6 @@ export function loadRunSheetState(): PersistedRunSheetState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const state = parsePersistedState(raw);
     if (!raw) {
-      // Seed localStorage immediately on first visit so state is persisted right away
       saveRunSheetState(state);
     }
     return state;
