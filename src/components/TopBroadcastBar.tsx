@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, Clock, Radio } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Clock, Radio, Settings } from 'lucide-react';
 import {
   DrawerMode,
   EventTimingSummary,
@@ -15,6 +15,7 @@ interface TopBroadcastBarProps {
   summary: EventTimingSummary;
   drawerMode: DrawerMode;
   onSelectEvent: (eventId: string) => void;
+  onOpenEventSettings: () => void;
   onToggleDemoMode: () => void;
   onToggleDisruption: () => void;
 }
@@ -42,6 +43,7 @@ export function TopBroadcastBar({
   summary,
   drawerMode,
   onSelectEvent,
+  onOpenEventSettings,
   onToggleDemoMode,
   onToggleDisruption,
 }: TopBroadcastBarProps) {
@@ -72,27 +74,39 @@ export function TopBroadcastBar({
 
             <div className="h-7 w-px bg-slate-800 shrink-0" aria-hidden="true" />
 
-            <div className="relative min-w-[200px] max-w-[300px] xl:max-w-[340px] flex-1">
-              <label htmlFor="event-switcher-desktop" className="sr-only">
-                Select campus event
-              </label>
-              <select
-                id="event-switcher-desktop"
-                aria-label="Select campus event"
-                value={activeEvent.id}
-                onChange={(e) => onSelectEvent(e.target.value)}
-                className="h-10 w-full appearance-none rounded-lg border border-slate-700/80 bg-[#111722] pl-3 pr-8 text-sm font-medium text-slate-100 transition-colors hover:border-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 truncate cursor-pointer"
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <div className="relative min-w-[180px] max-w-[280px] xl:max-w-[320px] flex-1">
+                <label htmlFor="event-switcher-desktop" className="sr-only">
+                  Select campus event
+                </label>
+                <select
+                  id="event-switcher-desktop"
+                  aria-label="Select campus event"
+                  value={activeEvent.id}
+                  onChange={(e) => onSelectEvent(e.target.value)}
+                  className="h-10 w-full appearance-none rounded-lg border border-slate-700/80 bg-[#111722] pl-3 pr-8 text-sm font-medium text-slate-100 transition-colors hover:border-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 truncate cursor-pointer"
+                >
+                  {events.map((ev) => (
+                    <option key={ev.id} value={ev.id} className="bg-[#0F141E] text-slate-100">
+                      {ev.title.trim() || 'Untitled Event'}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenEventSettings}
+                aria-label="Event Settings"
+                title="Event & Venue Settings"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700/80 bg-[#111722] text-slate-300 transition-colors hover:border-cyan-500/60 hover:text-cyan-200 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
               >
-                {events.map((ev) => (
-                  <option key={ev.id} value={ev.id} className="bg-[#0F141E] text-slate-100">
-                    {ev.title}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-              />
+                <Settings className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
           </div>
 
@@ -246,7 +260,7 @@ export function TopBroadcastBar({
             </div>
           </div>
 
-          {/* Row 2: Event Switcher + Demo Mode Toggle */}
+          {/* Row 2: Event Switcher + Settings Gear + Demo Mode Toggle */}
           <div className="flex items-center gap-1.5">
             <div className="relative min-w-0 flex-1">
               <label htmlFor="event-switcher-mobile" className="sr-only">
@@ -261,7 +275,7 @@ export function TopBroadcastBar({
               >
                 {events.map((ev) => (
                   <option key={ev.id} value={ev.id} className="bg-[#0F141E] text-slate-100">
-                    {ev.title}
+                    {ev.title.trim() || 'Untitled Event'}
                   </option>
                 ))}
               </select>
@@ -270,6 +284,16 @@ export function TopBroadcastBar({
                 className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={onOpenEventSettings}
+              aria-label="Event Settings"
+              title="Event & Venue Settings"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700/80 bg-[#111722] text-slate-300 transition-colors hover:border-cyan-500/60 hover:text-cyan-200 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -288,7 +312,7 @@ export function TopBroadcastBar({
                   demoMode ? 'bg-cyan-300' : 'bg-slate-500'
                 }`}
               />
-              <span>Demo Mode</span>
+              <span>Demo</span>
             </button>
           </div>
 

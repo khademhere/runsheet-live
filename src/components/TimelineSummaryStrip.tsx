@@ -1,18 +1,20 @@
-import { PanelRightOpen } from 'lucide-react';
+import { PanelRightOpen, Plus } from 'lucide-react';
 import { DrawerMode, EventTimingSummary, RunSheetEvent } from '../types/runsheet';
 
 interface TimelineSummaryStripProps {
   event: RunSheetEvent;
   summary: EventTimingSummary;
   drawerMode: DrawerMode;
-  onOpenInspector: () => void;
+  onAddCue: () => void;
+  onOpenEditor: () => void;
 }
 
 export function TimelineSummaryStrip({
   event,
   summary,
   drawerMode,
-  onOpenInspector,
+  onAddCue,
+  onOpenEditor,
 }: TimelineSummaryStripProps) {
   const bufferLabel = summary.isOverHardStop
     ? `${Math.abs(summary.bufferMinutes)}m over hard stop`
@@ -26,21 +28,34 @@ export function TimelineSummaryStrip({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-50 leading-snug text-balance">
-            {event.title}
+            {event.title.trim() || 'Untitled Event'}
           </h1>
-          <p className="mt-0.5 text-xs sm:text-[13px] text-slate-400 truncate">{event.venue}</p>
+          <p className="mt-0.5 text-xs sm:text-[13px] text-slate-400 truncate">
+            {event.venue.trim() || 'Venue not specified'}
+          </p>
         </div>
 
-        {drawerMode === 'closed' && (
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={onOpenInspector}
-            className="hidden lg:inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-700/80 bg-[#141B29] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            onClick={onAddCue}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 transition-colors hover:border-cyan-400/80 hover:bg-cyan-500/25 hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
           >
-            <PanelRightOpen className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-            <span>Open Inspector</span>
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Add Cue</span>
           </button>
-        )}
+
+          {drawerMode === 'closed' && summary.totalSegments > 0 && (
+            <button
+              type="button"
+              onClick={onOpenEditor}
+              className="hidden lg:inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-700/80 bg-[#141B29] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              <PanelRightOpen className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+              <span>Open Editor</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-slate-800/80 pt-3 text-xs sm:text-[13px] text-slate-300">
@@ -60,7 +75,9 @@ export function TimelineSummaryStrip({
           <span className="tabular-clock font-semibold text-slate-100">
             {summary.totalSegments}
           </span>
-          <span className="text-slate-400">segments</span>
+          <span className="text-slate-400">
+            {summary.totalSegments === 1 ? 'segment' : 'segments'}
+          </span>
           {summary.cutSegments > 0 && (
             <span className="text-slate-500">({summary.cutSegments} cut)</span>
           )}

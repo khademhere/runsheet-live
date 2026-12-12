@@ -30,7 +30,6 @@ function isValidCue(value: unknown): value is CueItem {
     typeof cue.id === 'string' &&
     cue.id.trim().length > 0 &&
     typeof cue.title === 'string' &&
-    cue.title.trim().length > 0 &&
     typeof cue.durationMinutes === 'number' &&
     Number.isFinite(cue.durationMinutes) &&
     cue.durationMinutes >= 0 &&
@@ -49,14 +48,12 @@ function isValidEvent(value: unknown): value is RunSheetEvent {
     typeof ev.id === 'string' &&
     ev.id.trim().length > 0 &&
     typeof ev.title === 'string' &&
-    ev.title.trim().length > 0 &&
     typeof ev.venue === 'string' &&
     typeof ev.startTime === 'string' &&
     TIME_PATTERN.test(ev.startTime) &&
     typeof ev.hardStopTime === 'string' &&
     TIME_PATTERN.test(ev.hardStopTime) &&
     Array.isArray(ev.cues) &&
-    ev.cues.length > 0 &&
     ev.cues.every(isValidCue)
   );
 }
