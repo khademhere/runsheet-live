@@ -1,4 +1,4 @@
-import { PanelRightOpen, Plus } from 'lucide-react';
+import { PanelRightOpen, Plus, Sparkles } from 'lucide-react';
 import { DrawerMode, EventTimingSummary, RunSheetEvent } from '../types/runsheet';
 
 interface TimelineSummaryStripProps {
@@ -6,6 +6,7 @@ interface TimelineSummaryStripProps {
   summary: EventTimingSummary;
   drawerMode: DrawerMode;
   onAddCue: () => void;
+  onOpenSmartImport: () => void;
   onOpenEditor: () => void;
 }
 
@@ -14,6 +15,7 @@ export function TimelineSummaryStrip({
   summary,
   drawerMode,
   onAddCue,
+  onOpenSmartImport,
   onOpenEditor,
 }: TimelineSummaryStripProps) {
   const bufferLabel = summary.isOverHardStop
@@ -35,7 +37,16 @@ export function TimelineSummaryStrip({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenSmartImport}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-indigo-400/50 bg-indigo-500/15 px-3.5 py-2 text-xs font-bold text-indigo-200 transition-colors hover:border-indigo-300/80 hover:bg-indigo-500/25 hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-indigo-300 shrink-0" aria-hidden="true" />
+            <span>Smart Import</span>
+          </button>
+
           <button
             type="button"
             onClick={onAddCue}

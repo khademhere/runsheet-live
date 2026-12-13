@@ -1,32 +1,53 @@
-import { RotateCcw, X } from 'lucide-react';
+import { CheckCircle2, RotateCcw, X } from 'lucide-react';
 
 interface UndoToastProps {
   message: string;
-  onUndo: () => void;
+  tone?: 'default' | 'success';
+  onUndo?: () => void;
   onDismiss: () => void;
 }
 
-export function UndoToast({ message, onUndo, onDismiss }: UndoToastProps) {
+export function UndoToast({
+  message,
+  tone = 'default',
+  onUndo,
+  onDismiss,
+}: UndoToastProps) {
+  const isSuccess = tone === 'success';
+
   return (
     <div
       role="status"
       aria-live="polite"
       className="fixed bottom-4 left-1/2 z-50 w-[calc(100%-24px)] max-w-md -translate-x-1/2"
     >
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-700/90 bg-[#111827] px-3.5 py-2.5 shadow-2xl shadow-black/70">
-        <p className="min-w-0 flex-1 text-xs sm:text-sm font-medium text-slate-100 truncate">
-          {message}
-        </p>
+      <div
+        className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 shadow-2xl shadow-black/70 ${
+          isSuccess
+            ? 'border-emerald-500/50 bg-[#0D1A18]'
+            : 'border-slate-700/90 bg-[#111827]'
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {isSuccess && (
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+          )}
+          <p className="min-w-0 flex-1 text-xs sm:text-sm font-medium text-slate-100 truncate">
+            {message}
+          </p>
+        </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onUndo}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition-colors hover:bg-cyan-500/25 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Undo</span>
-          </button>
+          {onUndo && (
+            <button
+              type="button"
+              onClick={onUndo}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition-colors hover:bg-cyan-500/25 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -41,3 +62,4 @@ export function UndoToast({ message, onUndo, onDismiss }: UndoToastProps) {
     </div>
   );
 }
+

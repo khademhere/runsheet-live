@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ListPlus, Plus } from 'lucide-react';
+import { ListPlus, Plus, Sparkles } from 'lucide-react';
 import { CueCard } from './components/CueCard';
 import { EventSettingsModal } from './components/EventSettingsModal';
 import { LiveStageDeck } from './components/LiveStageDeck';
 import { SidePanel } from './components/SidePanel';
+import { SmartImportModal } from './components/SmartImportModal';
 import { TimelineSummaryStrip } from './components/TimelineSummaryStrip';
 import { TopBroadcastBar } from './components/TopBroadcastBar';
 import { UndoToast } from './components/UndoToast';
@@ -37,6 +38,11 @@ import {
   computeEventSummary,
   getDefaultSelectedCueId,
 } from './utils/schedule';
+import {
+  applyDraftToExistingEvent,
+  buildImportedEvent,
+  ParsedScheduleDraft,
+} from './utils/smartImport';
 import { createDefaultState, loadRunSheetState, saveRunSheetState } from './utils/storage';
 
 interface UndoDeleteSnapshot {
@@ -58,28 +64,47 @@ export default function App() {
   const [state, setState] = useState<PersistedRunSheetState>(() => loadRunSheetState());
   const [drawerMode, setDrawerMode] = useState<DrawerMode>(() => getInitialDrawerMode());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSmartImportOpen, setIsSmartImportOpen] = useState(false);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
 
   // Drag-and-drop state
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-  // 5-second Undo delete toast state
+  // 5-second Undo delete toast state & confirmation toast state
   const [undoDelete, setUndoDelete] = useState<UndoDeleteSnapshot | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const statusToastTimerRef = useRef<number | null>(null);
 
   // Persist every state change cleanly to browser localStorage
   useEffect(() => {
     saveRunSheetState(state);
   }, [state]);
 
-  // Clean up undo timeout on unmount
+  // Clean up toast timeouts on unmount
   useEffect(() => {
     return () => {
       if (undoTimerRef.current !== null) {
         window.clearTimeout(undoTimerRef.current);
       }
+      if (statusToastTimerRef.current !== null) {
+        window.clearTimeout(statusToastTimerRef.current);
+      }
     };
+  }, []);
+
+  // Avoid unexpectedly popping the desktop-pinned cue editor as a mobile modal when resizing narrower
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const handleChange = (e: MediaQueryListEvent) => {
+      if (!e.matches) {
+        setDrawerMode((prev) => (prev === 'cue' ? 'closed' : prev));
+      }
+    };
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
   }, []);
 
   // 1-second live heartbeat driving both real wall-clock and active ON AIR timer / simulated clock
@@ -175,6 +200,24 @@ export default function App() {
       undoTimerRef.current = null;
     }
     setUndoDelete(null);
+  };
+
+  const clearStatusToast = () => {
+    if (statusToastTimerRef.current !== null) {
+      window.clearTimeout(statusToastTimerRef.current);
+      statusToastTimerRef.current = null;
+    }
+    setStatusToast(null);
+  };
+
+  const showStatusToast = (message: string) => {
+    clearUndoToast();
+    clearStatusToast();
+    setStatusToast(message);
+    statusToastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+      statusToastTimerRef.current = null;
+    }, 4500);
   };
 
   const handleSelectEvent = (eventId: string) => {
@@ -531,6 +574,7 @@ export default function App() {
 
   const handleResetAllDemos = () => {
     clearUndoToast();
+    clearStatusToast();
     const fresh = createDefaultState();
     setState(fresh);
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
@@ -538,6 +582,81 @@ export default function App() {
     } else {
       setDrawerMode('closed');
     }
+  };
+
+  // --- Prompt 4: Smart Schedule Import Confirmation Handlers ---
+
+  const handleImportCreateNewEvent = (draft: ParsedScheduleDraft) => {
+    const nowMs = Date.now();
+    const importedEvent = buildImportedEvent(draft, state.events);
+    const firstCueId = importedEvent.cues[0]?.id ?? '';
+
+    setState((prev) => ({
+      ...prev,
+      activeEventId: importedEvent.id,
+      events: [...prev.events, importedEvent],
+      selectedCueIdByEvent: {
+        ...prev.selectedCueIdByEvent,
+        [importedEvent.id]: firstCueId,
+      },
+      liveRuntimeByEvent: {
+        ...prev.liveRuntimeByEvent,
+        [importedEvent.id]: {
+          activeCueElapsedSeconds: 0,
+          isPaused: false,
+          lastTickAtMs: nowMs,
+        },
+      },
+    }));
+
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth >= 1024) {
+        setDrawerMode('cue');
+      } else {
+        setDrawerMode('closed');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    showStatusToast(
+      `Imported "${importedEvent.title}" (${importedEvent.cues.length} cues)`
+    );
+  };
+
+  const handleImportReplaceCurrentEvent = (draft: ParsedScheduleDraft) => {
+    const nowMs = Date.now();
+    const replacedEvent = applyDraftToExistingEvent(activeEvent, draft);
+    const firstCueId = replacedEvent.cues[0]?.id ?? '';
+
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((ev) => (ev.id === activeEvent.id ? replacedEvent : ev)),
+      selectedCueIdByEvent: {
+        ...prev.selectedCueIdByEvent,
+        [activeEvent.id]: firstCueId,
+      },
+      liveRuntimeByEvent: {
+        ...prev.liveRuntimeByEvent,
+        [activeEvent.id]: {
+          activeCueElapsedSeconds: 0,
+          isPaused: false,
+          lastTickAtMs: nowMs,
+        },
+      },
+    }));
+
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth >= 1024) {
+        setDrawerMode('cue');
+      } else {
+        setDrawerMode('closed');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    showStatusToast(
+      `Replaced show with "${replacedEvent.title}" (${replacedEvent.cues.length} cues)`
+    );
   };
 
   const handleSelectCue = (cueId: string) => {
@@ -612,6 +731,7 @@ export default function App() {
               summary={summary}
               drawerMode={drawerMode}
               onAddCue={handleAddCue}
+              onOpenSmartImport={() => setIsSmartImportOpen(true)}
               onOpenEditor={handleOpenEditor}
             />
 
@@ -637,14 +757,24 @@ export default function App() {
                   </span>
                   .
                 </p>
-                <button
-                  type="button"
-                  onClick={handleAddCue}
-                  className="mt-5 inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-cyan-400/70 bg-cyan-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-cyan-500 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
-                >
-                  <Plus className="h-4.5 w-4.5" aria-hidden="true" />
-                  <span>Add First Cue</span>
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsSmartImportOpen(true)}
+                    className="inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-indigo-400/60 bg-indigo-500/15 px-4 py-2.5 text-sm font-bold text-indigo-200 transition-colors hover:border-indigo-300 hover:bg-indigo-500/25 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    <span>Smart Import Schedule</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddCue}
+                    className="inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-cyan-400/70 bg-cyan-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-cyan-500 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                  >
+                    <Plus className="h-4.5 w-4.5" aria-hidden="true" />
+                    <span>Add First Cue</span>
+                  </button>
+                </div>
               </section>
             ) : (
               <section aria-label="Run-sheet cue timeline" className="space-y-3">
@@ -721,6 +851,15 @@ export default function App() {
         onResetAllDemos={handleResetAllDemos}
       />
 
+      {/* Smart Schedule Import Modal */}
+      <SmartImportModal
+        isOpen={isSmartImportOpen}
+        activeEventTitle={activeEvent.title}
+        onClose={() => setIsSmartImportOpen(false)}
+        onCreateNewEvent={handleImportCreateNewEvent}
+        onReplaceCurrentEvent={handleImportReplaceCurrentEvent}
+      />
+
       {/* 5-Second Floating Undo Delete Toast */}
       {undoDelete && (
         <UndoToast
@@ -728,6 +867,11 @@ export default function App() {
           onUndo={handleUndoDelete}
           onDismiss={clearUndoToast}
         />
+      )}
+
+      {/* Confirmation Toast (e.g., Smart Import success) */}
+      {!undoDelete && statusToast && (
+        <UndoToast message={statusToast} tone="success" onDismiss={clearStatusToast} />
       )}
     </div>
   );
