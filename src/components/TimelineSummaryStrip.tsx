@@ -5,18 +5,22 @@ interface TimelineSummaryStripProps {
   event: RunSheetEvent;
   summary: EventTimingSummary;
   drawerMode: DrawerMode;
+  hasActiveDisruption: boolean;
   onAddCue: () => void;
   onOpenSmartImport: () => void;
   onOpenEditor: () => void;
+  onOpenRecoveryPack: () => void;
 }
 
 export function TimelineSummaryStrip({
   event,
   summary,
   drawerMode,
+  hasActiveDisruption,
   onAddCue,
   onOpenSmartImport,
   onOpenEditor,
+  onOpenRecoveryPack,
 }: TimelineSummaryStripProps) {
   const bufferLabel = summary.isOverHardStop
     ? `${Math.abs(summary.bufferMinutes)}m over hard stop`
@@ -38,6 +42,20 @@ export function TimelineSummaryStrip({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasActiveDisruption && drawerMode !== 'disruption' && (
+            <button
+              type="button"
+              onClick={onOpenRecoveryPack}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-500/60 bg-red-500/18 px-3 py-2 text-xs font-bold text-red-100 transition-colors hover:border-red-400 hover:bg-red-500/28 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+            >
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-red-400 animate-broadcast-pulse shrink-0"
+              />
+              <span>Recovery Pack</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenSmartImport}

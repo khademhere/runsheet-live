@@ -1,10 +1,5 @@
 import { AlertTriangle, ChevronDown, Clock, Radio, Settings } from 'lucide-react';
-import {
-  DrawerMode,
-  EventTimingSummary,
-  RunSheetEvent,
-  ScheduleDriftInfo,
-} from '../types/runsheet';
+import { EventTimingSummary, RunSheetEvent, ScheduleDriftInfo } from '../types/runsheet';
 
 interface TopBroadcastBarProps {
   events: RunSheetEvent[];
@@ -13,11 +8,12 @@ interface TopBroadcastBarProps {
   demoMode: boolean;
   drift: ScheduleDriftInfo;
   summary: EventTimingSummary;
-  drawerMode: DrawerMode;
+  isDisruptionConsoleOpen: boolean;
+  hasActiveDisruption: boolean;
   onSelectEvent: (eventId: string) => void;
   onOpenEventSettings: () => void;
   onToggleDemoMode: () => void;
-  onToggleDisruption: () => void;
+  onOpenDisruptionConsole: () => void;
 }
 
 const DRIFT_STYLES: Record<ScheduleDriftInfo['severity'], string> = {
@@ -41,13 +37,13 @@ export function TopBroadcastBar({
   demoMode,
   drift,
   summary,
-  drawerMode,
+  isDisruptionConsoleOpen,
+  hasActiveDisruption,
   onSelectEvent,
   onOpenEventSettings,
   onToggleDemoMode,
-  onToggleDisruption,
+  onOpenDisruptionConsole,
 }: TopBroadcastBarProps) {
-  const isDisruptionOpen = drawerMode === 'disruption';
   const isOverHardStop = summary.isOverHardStop;
 
   return (
@@ -193,15 +189,22 @@ export function TopBroadcastBar({
 
             <button
               type="button"
-              onClick={onToggleDisruption}
-              aria-expanded={isDisruptionOpen}
+              onClick={onOpenDisruptionConsole}
+              aria-expanded={isDisruptionConsoleOpen}
               className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
-                isDisruptionOpen
-                  ? 'border-red-400/80 bg-red-600 text-white shadow-[0_0_16px_rgba(220,38,38,0.35)]'
+                isDisruptionConsoleOpen || hasActiveDisruption
+                  ? 'border-red-400/85 bg-red-600 text-white shadow-[0_0_16px_rgba(220,38,38,0.4)]'
                   : 'border-amber-500/60 bg-gradient-to-r from-amber-600 to-red-600 text-white hover:from-amber-500 hover:to-red-500'
               }`}
             >
-              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {hasActiveDisruption ? (
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-amber-200 animate-broadcast-pulse shrink-0"
+                />
+              ) : (
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
               <span>Disruption</span>
             </button>
           </div>
@@ -246,15 +249,22 @@ export function TopBroadcastBar({
 
               <button
                 type="button"
-                onClick={onToggleDisruption}
-                aria-expanded={isDisruptionOpen}
+                onClick={onOpenDisruptionConsole}
+                aria-expanded={isDisruptionConsoleOpen}
                 className={`inline-flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
-                  isDisruptionOpen
-                    ? 'border-red-400/80 bg-red-600 text-white'
+                  isDisruptionConsoleOpen || hasActiveDisruption
+                    ? 'border-red-400/85 bg-red-600 text-white'
                     : 'border-amber-500/60 bg-gradient-to-r from-amber-600 to-red-600 text-white hover:from-amber-500 hover:to-red-500'
                 }`}
               >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {hasActiveDisruption ? (
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full bg-amber-200 animate-broadcast-pulse shrink-0"
+                  />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
                 <span>Disruption</span>
               </button>
             </div>

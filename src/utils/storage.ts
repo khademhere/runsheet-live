@@ -1,11 +1,17 @@
 import { SEED_EVENTS } from '../data/seedEvents';
 import {
+  ActiveDisruption,
   CueItem,
   CueStatus,
+  DisruptionPresetId,
   EventLiveRuntime,
   PersistedRunSheetState,
+  RecoveryChecklistItem,
+  RecoveryPack,
+  RecoveryTone,
   RunSheetEvent,
 } from '../types/runsheet';
+import { DEFAULT_RECOVERY_TONE } from './disruption';
 import {
   createInitialEventRuntime,
   reconcileRuntimeOnHydrate,
@@ -14,9 +20,21 @@ import {
 import { computeActiveDurationMinutes, getDefaultSelectedCueId } from './schedule';
 
 export const STORAGE_KEY = 'runsheet_live_state_v1';
-export const STORAGE_VERSION = 2;
+export const STORAGE_VERSION = 3;
 
 const VALID_STATUSES = new Set<CueStatus>(['ON AIR', 'NEXT UP', 'UPCOMING', 'DONE', 'CUT']);
+const VALID_TONES = new Set<RecoveryTone>([
+  'formal-english',
+  'casual-campus',
+  'bilingual-banglish',
+]);
+const VALID_PRESETS = new Set<DisruptionPresetId>([
+  'chief-guest-late',
+  'mic-av-issue',
+  'performer-no-show',
+  'power-cut',
+  'custom',
+]);
 const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
 
 const SEED_BASELINE_BY_ID: Record<string, number> = Object.fromEntries(
@@ -71,6 +89,61 @@ function isValidRuntime(value: unknown): value is EventLiveRuntime {
   );
 }
 
+function isValidChecklistItem(value: unknown): value is RecoveryChecklistItem {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === 'string' &&
+    item.id.trim().length > 0 &&
+    typeof item.text === 'string' &&
+    typeof item.done === 'boolean'
+  );
+}
+
+function isValidRecoveryPack(value: unknown): value is RecoveryPack {
+  if (!value || typeof value !== 'object') return false;
+  const pack = value as Record<string, unknown>;
+  const fix = pack.scheduleFix as Record<string, unknown> | undefined;
+  return (
+    (pack.source === 'sample' || pack.source === 'ai') &&
+    !!fix &&
+    typeof fix === 'object' &&
+    typeof fix.summary === 'string' &&
+    Array.isArray(fix.adjustments) &&
+    fix.adjustments.every((a) => typeof a === 'string') &&
+    typeof fix.beforeEndTime === 'string' &&
+    typeof fix.afterEndTime === 'string' &&
+    typeof fix.hardStopTime === 'string' &&
+    typeof fix.recoversInsideHardStop === 'boolean' &&
+    typeof pack.mcScriptTitle === 'string' &&
+    typeof pack.mcScriptDurationLabel === 'string' &&
+    typeof pack.mcScript === 'string' &&
+    Array.isArray(pack.videographerShots) &&
+    pack.videographerShots.every((s) => typeof s === 'string') &&
+    Array.isArray(pack.backstageChecklist) &&
+    pack.backstageChecklist.every(isValidChecklistItem)
+  );
+}
+
+function isValidActiveDisruption(value: unknown): value is ActiveDisruption {
+  if (!value || typeof value !== 'object') return false;
+  const d = value as Record<string, unknown>;
+  return (
+    typeof d.id === 'string' &&
+    d.id.trim().length > 0 &&
+    typeof d.presetId === 'string' &&
+    VALID_PRESETS.has(d.presetId as DisruptionPresetId) &&
+    typeof d.title === 'string' &&
+    typeof d.delayMinutes === 'number' &&
+    Number.isFinite(d.delayMinutes) &&
+    d.delayMinutes >= 0 &&
+    typeof d.tone === 'string' &&
+    VALID_TONES.has(d.tone as RecoveryTone) &&
+    typeof d.triggeredAtIso === 'string' &&
+    (d.pack === null || isValidRecoveryPack(d.pack))
+  );
+}
+
 export function createDefaultState(nowMs: number = Date.now()): PersistedRunSheetState {
   const clonedEvents: RunSheetEvent[] = SEED_EVENTS.map((ev) => ({
     ...ev,
@@ -80,26 +153,30 @@ export function createDefaultState(nowMs: number = Date.now()): PersistedRunShee
 
   const selectedCueIdByEvent: Record<string, string> = {};
   const liveRuntimeByEvent: Record<string, EventLiveRuntime> = {};
+  const activeDisruptionByEvent: Record<string, ActiveDisruption | null> = {};
   for (const ev of clonedEvents) {
     const defaultCue = getDefaultSelectedCueId(ev);
     if (defaultCue) {
       selectedCueIdByEvent[ev.id] = defaultCue;
     }
     liveRuntimeByEvent[ev.id] = createInitialEventRuntime(nowMs);
+    activeDisruptionByEvent[ev.id] = null;
   }
 
   return {
     version: STORAGE_VERSION,
     activeEventId: clonedEvents[0].id,
     demoMode: true,
+    recoveryTone: DEFAULT_RECOVERY_TONE,
     selectedCueIdByEvent,
     liveRuntimeByEvent,
+    activeDisruptionByEvent,
     events: clonedEvents,
   };
 }
 
 /**
- * Validates and hydrates raw JSON from storage. Backward-compatible with v1 storage
+ * Validates and hydrates raw JSON from storage. Backward-compatible with v1/v2 storage
  * payloads and falls back safely to preloaded campus events if missing or corrupted.
  */
 export function parsePersistedState(
@@ -142,6 +219,12 @@ export function parsePersistedState(
 
     const demoMode = typeof parsed.demoMode === 'boolean' ? parsed.demoMode : true;
 
+    const recoveryTone: RecoveryTone =
+      typeof parsed.recoveryTone === 'string' &&
+      VALID_TONES.has(parsed.recoveryTone as RecoveryTone)
+        ? (parsed.recoveryTone as RecoveryTone)
+        : DEFAULT_RECOVERY_TONE;
+
     const rawSelections =
       parsed.selectedCueIdByEvent && typeof parsed.selectedCueIdByEvent === 'object'
         ? parsed.selectedCueIdByEvent
@@ -152,8 +235,14 @@ export function parsePersistedState(
         ? parsed.liveRuntimeByEvent
         : {};
 
+    const rawDisruptions =
+      parsed.activeDisruptionByEvent && typeof parsed.activeDisruptionByEvent === 'object'
+        ? parsed.activeDisruptionByEvent
+        : {};
+
     const selectedCueIdByEvent: Record<string, string> = {};
     const liveRuntimeByEvent: Record<string, EventLiveRuntime> = {};
+    const activeDisruptionByEvent: Record<string, ActiveDisruption | null> = {};
 
     for (const ev of validEvents) {
       const candidate = rawSelections[ev.id];
@@ -170,14 +259,21 @@ export function parsePersistedState(
       } else {
         liveRuntimeByEvent[ev.id] = createInitialEventRuntime(nowMs);
       }
+
+      const candidateDisruption = rawDisruptions[ev.id];
+      activeDisruptionByEvent[ev.id] = isValidActiveDisruption(candidateDisruption)
+        ? candidateDisruption
+        : null;
     }
 
     return {
       version: STORAGE_VERSION,
       activeEventId,
       demoMode,
+      recoveryTone,
       selectedCueIdByEvent,
       liveRuntimeByEvent,
+      activeDisruptionByEvent,
       events: validEvents,
     };
   } catch {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListPlus, Plus, Sparkles } from 'lucide-react';
 import { CueCard } from './components/CueCard';
+import { DisruptionConsoleModal } from './components/DisruptionConsoleModal';
 import { EventSettingsModal } from './components/EventSettingsModal';
 import { LiveStageDeck } from './components/LiveStageDeck';
 import { SidePanel } from './components/SidePanel';
@@ -9,7 +10,14 @@ import { TimelineSummaryStrip } from './components/TimelineSummaryStrip';
 import { TopBroadcastBar } from './components/TopBroadcastBar';
 import { UndoToast } from './components/UndoToast';
 import { SEED_EVENTS } from './data/seedEvents';
-import { CueItem, DrawerMode, PersistedRunSheetState, RunSheetEvent } from './types/runsheet';
+import {
+  CueItem,
+  DisruptionPresetId,
+  DrawerMode,
+  PersistedRunSheetState,
+  RecoveryTone,
+  RunSheetEvent,
+} from './types/runsheet';
 import {
   addCueToEvent,
   createBlankEvent,
@@ -39,6 +47,13 @@ import {
   getDefaultSelectedCueId,
 } from './utils/schedule';
 import {
+  applyDisruptionDelayToEvent,
+  buildSampleChiefGuestRecoveryPack,
+  createActiveDisruption,
+  switchDisruptionTone,
+  toggleDisruptionChecklistItem,
+} from './utils/disruption';
+import {
   applyDraftToExistingEvent,
   buildImportedEvent,
   ParsedScheduleDraft,
@@ -53,7 +68,13 @@ interface UndoDeleteSnapshot {
   previousRuntimeSeconds: number;
 }
 
-function getInitialDrawerMode(): DrawerMode {
+function getInitialDrawerMode(initialState: PersistedRunSheetState): DrawerMode {
+  const hasActiveCrisis = Boolean(
+    initialState.activeDisruptionByEvent[initialState.activeEventId]
+  );
+  if (hasActiveCrisis) {
+    return 'disruption';
+  }
   if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
     return 'cue';
   }
@@ -62,9 +83,10 @@ function getInitialDrawerMode(): DrawerMode {
 
 export default function App() {
   const [state, setState] = useState<PersistedRunSheetState>(() => loadRunSheetState());
-  const [drawerMode, setDrawerMode] = useState<DrawerMode>(() => getInitialDrawerMode());
+  const [drawerMode, setDrawerMode] = useState<DrawerMode>(() => getInitialDrawerMode(state));
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSmartImportOpen, setIsSmartImportOpen] = useState(false);
+  const [isDisruptionConsoleOpen, setIsDisruptionConsoleOpen] = useState(false);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
 
   // Drag-and-drop state
@@ -150,6 +172,10 @@ export default function App() {
   const activeRuntime = useMemo(() => {
     return state.liveRuntimeByEvent[activeEvent.id] ?? createInitialEventRuntime();
   }, [state.liveRuntimeByEvent, activeEvent.id]);
+
+  const activeDisruption = useMemo(() => {
+    return state.activeDisruptionByEvent[activeEvent.id] ?? null;
+  }, [state.activeDisruptionByEvent, activeEvent.id]);
 
   const computedCues = useMemo(() => computeEventSchedule(activeEvent), [activeEvent]);
 
@@ -324,6 +350,10 @@ export default function App() {
         liveRuntimeByEvent: {
           ...prev.liveRuntimeByEvent,
           [activeEvent.id]: createInitialEventRuntime(nowMs),
+        },
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [activeEvent.id]: null,
         },
       };
     });
@@ -548,6 +578,10 @@ export default function App() {
           lastTickAtMs: nowMs,
         },
       },
+      activeDisruptionByEvent: {
+        ...prev.activeDisruptionByEvent,
+        [blank.id]: null,
+      },
     }));
     setDrawerMode('closed');
   };
@@ -607,6 +641,10 @@ export default function App() {
           lastTickAtMs: nowMs,
         },
       },
+      activeDisruptionByEvent: {
+        ...prev.activeDisruptionByEvent,
+        [importedEvent.id]: null,
+      },
     }));
 
     if (typeof window !== 'undefined') {
@@ -643,6 +681,10 @@ export default function App() {
           lastTickAtMs: nowMs,
         },
       },
+      activeDisruptionByEvent: {
+        ...prev.activeDisruptionByEvent,
+        [activeEvent.id]: null,
+      },
     }));
 
     if (typeof window !== 'undefined') {
@@ -657,6 +699,155 @@ export default function App() {
     showStatusToast(
       `Replaced show with "${replacedEvent.title}" (${replacedEvent.cues.length} cues)`
     );
+  };
+
+  // --- Prompt 5: Disruption Console & Zero-API Crew Recovery Pack Handlers ---
+
+  const handleSelectRecoveryTone = (tone: RecoveryTone) => {
+    setState((prev) => {
+      const currentEvent =
+        prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
+      const existingDisruption = currentEvent
+        ? prev.activeDisruptionByEvent[currentEvent.id] ?? null
+        : null;
+
+      return {
+        ...prev,
+        recoveryTone: tone,
+        activeDisruptionByEvent:
+          currentEvent && existingDisruption
+            ? {
+                ...prev.activeDisruptionByEvent,
+                [currentEvent.id]: switchDisruptionTone(existingDisruption, currentEvent, tone),
+              }
+            : prev.activeDisruptionByEvent,
+      };
+    });
+  };
+
+  const handleSimulateSampleCrisis = () => {
+    setState((prev) => {
+      const targetEvent =
+        prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
+      if (!targetEvent) return prev;
+
+      const delayedEvent = applyDisruptionDelayToEvent(targetEvent, 30);
+      const samplePack = buildSampleChiefGuestRecoveryPack(delayedEvent, prev.recoveryTone);
+      const disruption = createActiveDisruption({
+        presetId: 'chief-guest-late',
+        title: 'Chief Guest +30m Late',
+        delayMinutes: 30,
+        tone: prev.recoveryTone,
+        pack: samplePack,
+      });
+
+      return {
+        ...prev,
+        events: prev.events.map((ev) => (ev.id === targetEvent.id ? delayedEvent : ev)),
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [targetEvent.id]: disruption,
+        },
+      };
+    });
+
+    setDrawerMode('disruption');
+    showStatusToast('Sample crisis active: Chief Guest +30m Late (+30m shifted)');
+  };
+
+  const handleTriggerDisruption = (params: {
+    presetId: DisruptionPresetId;
+    title: string;
+    delayMinutes: number;
+  }) => {
+    const safeDelay = Math.max(0, Math.round(params.delayMinutes));
+    setState((prev) => {
+      const targetEvent =
+        prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
+      if (!targetEvent) return prev;
+
+      const updatedEvent = applyDisruptionDelayToEvent(targetEvent, safeDelay);
+      const disruption = createActiveDisruption({
+        presetId: params.presetId,
+        title: params.title,
+        delayMinutes: safeDelay,
+        tone: prev.recoveryTone,
+        pack: null,
+      });
+
+      return {
+        ...prev,
+        events: prev.events.map((ev) => (ev.id === targetEvent.id ? updatedEvent : ev)),
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [targetEvent.id]: disruption,
+        },
+      };
+    });
+
+    setDrawerMode('disruption');
+    showStatusToast(
+      safeDelay > 0
+        ? `Disruption logged: ${params.title} (+${safeDelay}m shifted)`
+        : `Disruption alert logged: ${params.title}`
+    );
+  };
+
+  const handleLoadSamplePackIntoActive = () => {
+    setState((prev) => {
+      const targetEvent =
+        prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
+      if (!targetEvent) return prev;
+      const existing = prev.activeDisruptionByEvent[targetEvent.id];
+      if (!existing) return prev;
+
+      const samplePack = buildSampleChiefGuestRecoveryPack(targetEvent, existing.tone);
+      return {
+        ...prev,
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [targetEvent.id]: {
+            ...existing,
+            pack: samplePack,
+          },
+        },
+      };
+    });
+    showStatusToast('Loaded Zero-API 4-part crew recovery sample pack');
+  };
+
+  const handleToggleChecklistItem = (itemId: string) => {
+    setState((prev) => {
+      const existing = prev.activeDisruptionByEvent[activeEvent.id];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [activeEvent.id]: toggleDisruptionChecklistItem(existing, itemId),
+        },
+      };
+    });
+  };
+
+  const handleApplyReflowClick = () => {
+    showStatusToast('Auto-Reflow activates in the next build step');
+  };
+
+  const handleDismissCrisis = () => {
+    setState((prev) => ({
+      ...prev,
+      activeDisruptionByEvent: {
+        ...prev.activeDisruptionByEvent,
+        [activeEvent.id]: null,
+      },
+    }));
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      setDrawerMode('cue');
+    } else {
+      setDrawerMode('closed');
+    }
+    showStatusToast('Crisis dismissed and resolved');
   };
 
   const handleSelectCue = (cueId: string) => {
@@ -679,12 +870,12 @@ export default function App() {
     }
   };
 
-  const handleToggleDisruption = () => {
-    setDrawerMode((prev) => (prev === 'disruption' ? 'closed' : 'disruption'));
-  };
-
   const handleOpenEditor = () => {
     setDrawerMode('cue');
+  };
+
+  const handleOpenRecoveryPack = () => {
+    setDrawerMode('disruption');
   };
 
   const handleClosePanel = () => {
@@ -700,11 +891,12 @@ export default function App() {
         demoMode={state.demoMode}
         drift={drift}
         summary={summary}
-        drawerMode={drawerMode}
+        isDisruptionConsoleOpen={isDisruptionConsoleOpen}
+        hasActiveDisruption={activeDisruption !== null}
         onSelectEvent={handleSelectEvent}
         onOpenEventSettings={() => setIsSettingsOpen(true)}
         onToggleDemoMode={handleToggleDemoMode}
-        onToggleDisruption={handleToggleDisruption}
+        onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
       />
 
       <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
@@ -730,9 +922,11 @@ export default function App() {
               event={activeEvent}
               summary={summary}
               drawerMode={drawerMode}
+              hasActiveDisruption={activeDisruption !== null}
               onAddCue={handleAddCue}
               onOpenSmartImport={() => setIsSmartImportOpen(true)}
               onOpenEditor={handleOpenEditor}
+              onOpenRecoveryPack={handleOpenRecoveryPack}
             />
 
             {computedCues.length === 0 ? (
@@ -819,23 +1013,45 @@ export default function App() {
             )}
           </div>
 
-          {/* Collapsible Manual Cue Editor / Disruption Side Panel & Mobile Sheet */}
+          {/* Collapsible Manual Cue Editor / 4-Part Crew Recovery Pack Panel & Mobile Sheet */}
           <SidePanel
             mode={drawerMode}
             selectedCue={selectedCue}
             totalCues={computedCues.length}
             hardStopTime={activeEvent.hardStopTime}
+            activeDisruption={activeDisruption}
             onClose={handleClosePanel}
+            onSelectTab={(tab) => setDrawerMode(tab)}
             onSelectCueByOffset={handleSelectCueByOffset}
-            onReturnToCue={handleOpenEditor}
             onUpdateCueFields={handleUpdateCueFields}
             onSetCueStatus={handleSetCueStatus}
             onDuplicateCue={handleDuplicateCue}
             onDeleteCue={handleDeleteCue}
             onMoveCue={handleMoveCueByDirection}
+            onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
+            onSimulateSampleCrisis={handleSimulateSampleCrisis}
+            onLoadSamplePackIntoActive={handleLoadSamplePackIntoActive}
+            onChangeActiveTone={handleSelectRecoveryTone}
+            onToggleChecklistItem={handleToggleChecklistItem}
+            onApplyReflowClick={handleApplyReflowClick}
+            onDismissCrisis={handleDismissCrisis}
           />
         </div>
       </main>
+
+      {/* Live Disruption Console Modal */}
+      <DisruptionConsoleModal
+        isOpen={isDisruptionConsoleOpen}
+        activeEventTitle={activeEvent.title}
+        summary={summary}
+        recoveryTone={state.recoveryTone}
+        activeDisruption={activeDisruption}
+        onClose={() => setIsDisruptionConsoleOpen(false)}
+        onSelectTone={handleSelectRecoveryTone}
+        onSimulateSampleCrisis={handleSimulateSampleCrisis}
+        onTriggerDisruption={handleTriggerDisruption}
+        onOpenRecoveryDrawer={handleOpenRecoveryPack}
+      />
 
       {/* Event & Venue Settings Modal */}
       <EventSettingsModal

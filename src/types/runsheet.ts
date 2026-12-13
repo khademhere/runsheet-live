@@ -72,11 +72,57 @@ export interface CountdownDisplay {
 
 export type DrawerMode = 'closed' | 'cue' | 'disruption';
 
+export type RecoveryTone = 'formal-english' | 'casual-campus' | 'bilingual-banglish';
+
+export type DisruptionPresetId =
+  | 'chief-guest-late'
+  | 'mic-av-issue'
+  | 'performer-no-show'
+  | 'power-cut'
+  | 'custom';
+
+export interface RecoveryChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface RecoveryScheduleFix {
+  summary: string;
+  adjustments: string[];
+  beforeEndTime: string;
+  afterEndTime: string;
+  hardStopTime: string;
+  recoversInsideHardStop: boolean;
+}
+
+export interface RecoveryPack {
+  source: 'sample' | 'ai';
+  scheduleFix: RecoveryScheduleFix;
+  mcScriptTitle: string;
+  mcScriptDurationLabel: string;
+  mcScript: string;
+  videographerShots: string[];
+  backstageChecklist: RecoveryChecklistItem[];
+}
+
+export interface ActiveDisruption {
+  id: string;
+  presetId: DisruptionPresetId;
+  title: string;
+  delayMinutes: number;
+  tone: RecoveryTone;
+  triggeredAtIso: string;
+  pack: RecoveryPack | null;
+}
+
 export interface PersistedRunSheetState {
   version: number;
   activeEventId: string;
   demoMode: boolean;
+  recoveryTone: RecoveryTone;
   selectedCueIdByEvent: Record<string, string>;
   liveRuntimeByEvent: Record<string, EventLiveRuntime>;
+  activeDisruptionByEvent: Record<string, ActiveDisruption | null>;
   events: RunSheetEvent[];
 }
