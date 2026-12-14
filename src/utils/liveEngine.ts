@@ -134,6 +134,65 @@ export function resetEventFromSeed(
   };
 }
 
+export type ShowLifecycleState = 'empty' | 'ready' | 'live' | 'complete';
+
+export interface ShowLifecycleInfo {
+  state: ShowLifecycleState;
+  firstUpcomingCue: ComputedCue | null;
+}
+
+/**
+ * Classifies the active event's broadcast lifecycle so the stage deck never shows
+ * misleading banners when all cues are Upcoming ("ready") vs all finished ("complete").
+ */
+export function getShowLifecycleState(computedCues: ComputedCue[]): ShowLifecycleInfo {
+  if (computedCues.length === 0) {
+    return { state: 'empty', firstUpcomingCue: null };
+  }
+
+  if (computedCues.some((cue) => cue.status === 'ON AIR')) {
+    return { state: 'live', firstUpcomingCue: null };
+  }
+
+  const firstUpcomingCue =
+    computedCues.find((cue) => cue.status === 'UPCOMING' || cue.status === 'NEXT UP') ?? null;
+
+  if (firstUpcomingCue) {
+    return { state: 'ready', firstUpcomingCue };
+  }
+
+  return { state: 'complete', firstUpcomingCue: null };
+}
+
+/**
+ * Promotes the first non-CUT, non-DONE upcoming cue to ON AIR so an organizer can launch
+ * a ready show with a single tap.
+ */
+export function startShowFirstCue(event: RunSheetEvent): {
+  event: RunSheetEvent;
+  startedCueId: string | null;
+} {
+  const targetIndex = event.cues.findIndex(
+    (cue) => cue.status === 'UPCOMING' || cue.status === 'NEXT UP'
+  );
+  if (targetIndex === -1) {
+    return { event, startedCueId: null };
+  }
+
+  const startedCueId = event.cues[targetIndex].id;
+  const updatedCues: CueItem[] = event.cues.map((cue, idx) =>
+    idx === targetIndex ? { ...cue, status: 'ON AIR' } : cue
+  );
+
+  return {
+    event: {
+      ...event,
+      cues: syncNextUpStatuses(updatedCues),
+    },
+    startedCueId,
+  };
+}
+
 /**
  * Formats the live countdown (MM:SS) or OVERTIME counter (+MM:SS) for the active cue.
  */
@@ -141,8 +200,9 @@ export function formatCountdown(
   durationMinutes: number,
   elapsedSeconds: number
 ): CountdownDisplay {
-  const totalSeconds = Math.max(1, Math.round(durationMinutes)) * 60;
-  const safeElapsed = Math.max(0, Math.floor(elapsedSeconds));
+  const safeDuration = Number.isFinite(durationMinutes) ? Math.max(1, Math.round(durationMinutes)) : 1;
+  const totalSeconds = safeDuration * 60;
+  const safeElapsed = Number.isFinite(elapsedSeconds) ? Math.max(0, Math.floor(elapsedSeconds)) : 0;
   const remainingSeconds = totalSeconds - safeElapsed;
 
   if (remainingSeconds >= 0) {
@@ -171,8 +231,8 @@ export function formatCountdown(
  * Formats HH:MM:SS from total seconds since midnight (with safe 24h wrap).
  */
 export function formatSecondsToHHMMSS(totalSeconds: number): string {
-  const normalized =
-    ((Math.floor(totalSeconds) % SECONDS_PER_DAY) + SECONDS_PER_DAY) % SECONDS_PER_DAY;
+  const safeSeconds = Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0;
+  const normalized = ((safeSeconds % SECONDS_PER_DAY) + SECONDS_PER_DAY) % SECONDS_PER_DAY;
   const hours = Math.floor(normalized / 3600);
   const minutes = Math.floor((normalized % 3600) / 60);
   const seconds = normalized % 60;

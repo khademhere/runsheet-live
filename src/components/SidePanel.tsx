@@ -22,6 +22,7 @@ import {
   RecoveryTone,
 } from '../types/runsheet';
 import { EditableCueStatus } from '../utils/cueMutations';
+import { formatTimeWithDayOffset } from '../utils/schedule';
 import { RecoveryPackPanel } from './RecoveryPackPanel';
 import { StatusBadge } from './StatusBadge';
 
@@ -56,6 +57,7 @@ interface SidePanelProps {
   onApplyReflowClick: () => void;
   onUndoReflow: () => void;
   onDismissCrisis: () => void;
+  onCopyScriptSuccess?: () => void;
 }
 
 const STATUS_OPTIONS: { value: EditableCueStatus; label: string; activeClass: string }[] = [
@@ -124,6 +126,7 @@ export function SidePanel({
   onApplyReflowClick,
   onUndoReflow,
   onDismissCrisis,
+  onCopyScriptSuccess,
 }: SidePanelProps) {
   const isDesktop = useIsDesktop();
   const isOpen = mode !== 'closed';
@@ -243,6 +246,7 @@ export function SidePanel({
           onApplyReflowClick={onApplyReflowClick}
           onUndoReflow={onUndoReflow}
           onDismissCrisis={onDismissCrisis}
+          onCopyScriptSuccess={onCopyScriptSuccess}
         />
       ) : selectedCue ? (
         <>
@@ -296,8 +300,8 @@ export function SidePanel({
                   }`}
                 >
                   {selectedCue.status === 'CUT'
-                    ? `Cut @ ${selectedCue.startTime}`
-                    : `${selectedCue.startTime} – ${selectedCue.endTime}`}
+                    ? `Cut @ ${formatTimeWithDayOffset(selectedCue.startTime, selectedCue.startDayOffset)}`
+                    : `${formatTimeWithDayOffset(selectedCue.startTime, selectedCue.startDayOffset)} – ${formatTimeWithDayOffset(selectedCue.endTime, selectedCue.endDayOffset)}`}
                 </span>
               </div>
 

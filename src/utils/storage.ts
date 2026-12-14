@@ -18,6 +18,10 @@ import {
   reconcileRuntimeOnHydrate,
   syncNextUpStatuses,
 } from './liveEngine';
+import {
+  createInitialQuickTourProgress,
+  normalizeQuickTourProgress,
+} from './quickTour';
 import { computeActiveDurationMinutes, getDefaultSelectedCueId } from './schedule';
 
 export const STORAGE_KEY = 'runsheet_live_state_v1';
@@ -212,6 +216,11 @@ function normalizeHydratedDisruption(value: unknown): ActiveDisruption | null {
   };
 }
 
+export interface HydratedStorageResult {
+  state: PersistedRunSheetState;
+  recoveredFromCorruption: boolean;
+}
+
 export function createDefaultState(nowMs: number = Date.now()): PersistedRunSheetState {
   const clonedEvents: RunSheetEvent[] = SEED_EVENTS.map((ev) => ({
     ...ev,
@@ -237,6 +246,8 @@ export function createDefaultState(nowMs: number = Date.now()): PersistedRunShee
     demoMode: true,
     recoveryTone: DEFAULT_RECOVERY_TONE,
     roleFilter: 'all',
+    quickTourDismissed: false,
+    quickTourProgress: createInitialQuickTourProgress(),
     selectedCueIdByEvent,
     liveRuntimeByEvent,
     activeDisruptionByEvent,
@@ -245,28 +256,28 @@ export function createDefaultState(nowMs: number = Date.now()): PersistedRunShee
 }
 
 /**
- * Validates and hydrates raw JSON from storage. Backward-compatible with v1/v2 storage
- * payloads and falls back safely to preloaded campus events if missing or corrupted.
+ * Validates and hydrates raw JSON from storage, reporting whether corrupted/invalid data
+ * had to be safely restored to the 3 preloaded campus demos.
  */
-export function parsePersistedState(
+export function parsePersistedStateWithStatus(
   raw: string | null,
   nowMs: number = Date.now()
-): PersistedRunSheetState {
-  if (!raw) {
-    return createDefaultState(nowMs);
+): HydratedStorageResult {
+  if (!raw || raw.trim().length === 0) {
+    return { state: createDefaultState(nowMs), recoveredFromCorruption: false };
   }
 
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedRunSheetState> | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.events)) {
-      return createDefaultState(nowMs);
+      return { state: createDefaultState(nowMs), recoveredFromCorruption: true };
     }
 
     const validEvents = parsed.events.filter(isValidEvent).map((ev) => {
       const baseline =
         typeof ev.baselineDurationMinutes === 'number' &&
         Number.isFinite(ev.baselineDurationMinutes)
-          ? Math.round(ev.baselineDurationMinutes)
+          ? Math.max(0, Math.round(ev.baselineDurationMinutes))
           : (SEED_BASELINE_BY_ID[ev.id] ?? computeActiveDurationMinutes(ev));
 
       return {
@@ -277,7 +288,7 @@ export function parsePersistedState(
     });
 
     if (validEvents.length === 0) {
-      return createDefaultState(nowMs);
+      return { state: createDefaultState(nowMs), recoveredFromCorruption: true };
     }
 
     const activeEventId =
@@ -299,6 +310,11 @@ export function parsePersistedState(
       VALID_ROLE_FILTERS.has(parsed.roleFilter as CrewRoleFilter)
         ? (parsed.roleFilter as CrewRoleFilter)
         : 'all';
+
+    const quickTourDismissed =
+      typeof parsed.quickTourDismissed === 'boolean' ? parsed.quickTourDismissed : false;
+
+    const quickTourProgress = normalizeQuickTourProgress(parsed.quickTourProgress);
 
     const rawSelections =
       parsed.selectedCueIdByEvent && typeof parsed.selectedCueIdByEvent === 'object'
@@ -340,44 +356,66 @@ export function parsePersistedState(
     }
 
     return {
-      version: STORAGE_VERSION,
-      activeEventId,
-      demoMode,
-      recoveryTone,
-      roleFilter,
-      selectedCueIdByEvent,
-      liveRuntimeByEvent,
-      activeDisruptionByEvent,
-      events: validEvents,
+      state: {
+        version: STORAGE_VERSION,
+        activeEventId,
+        demoMode,
+        recoveryTone,
+        roleFilter,
+        quickTourDismissed,
+        quickTourProgress,
+        selectedCueIdByEvent,
+        liveRuntimeByEvent,
+        activeDisruptionByEvent,
+        events: validEvents,
+      },
+      recoveredFromCorruption: false,
     };
   } catch {
-    return createDefaultState(nowMs);
+    return { state: createDefaultState(nowMs), recoveredFromCorruption: true };
+  }
+}
+
+/**
+ * Validates and hydrates raw JSON from storage. Backward-compatible with v1/v2/v3 storage
+ * payloads and falls back safely to preloaded campus events if missing or corrupted.
+ */
+export function parsePersistedState(
+  raw: string | null,
+  nowMs: number = Date.now()
+): PersistedRunSheetState {
+  return parsePersistedStateWithStatus(raw, nowMs).state;
+}
+
+export function loadRunSheetStateWithStatus(): HydratedStorageResult {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { state: createDefaultState(), recoveredFromCorruption: false };
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const result = parsePersistedStateWithStatus(raw);
+    if (!raw || result.recoveredFromCorruption) {
+      saveRunSheetState(result.state);
+    }
+    return result;
+  } catch {
+    return { state: createDefaultState(), recoveredFromCorruption: true };
   }
 }
 
 export function loadRunSheetState(): PersistedRunSheetState {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return createDefaultState();
-  }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    const state = parsePersistedState(raw);
-    if (!raw) {
-      saveRunSheetState(state);
-    }
-    return state;
-  } catch {
-    return createDefaultState();
-  }
+  return loadRunSheetStateWithStatus().state;
 }
 
-export function saveRunSheetState(state: PersistedRunSheetState): void {
+export function saveRunSheetState(state: PersistedRunSheetState): boolean {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return;
+    return false;
   }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
     // Ignore quota or private browsing storage restrictions gracefully
+    return false;
   }
 }

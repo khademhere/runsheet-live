@@ -43,8 +43,29 @@
   animation: broadcast-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+@keyframes broadcast-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-broadcast-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    rgba(30, 41, 59, 0.35) 0%,
+    rgba(56, 189, 248, 0.14) 50%,
+    rgba(30, 41, 59, 0.35) 100%
+  );
+  background-size: 200% 100%;
+  animation: broadcast-shimmer 1.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-broadcast-pulse {
+  .animate-broadcast-pulse,
+  .animate-broadcast-shimmer {
     animation: none;
   }
 }

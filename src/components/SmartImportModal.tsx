@@ -264,16 +264,41 @@ export function SmartImportModal({
                 <div
                   role="status"
                   aria-live="polite"
-                  className="flex items-center gap-3 rounded-xl border border-cyan-500/35 bg-cyan-950/25 px-3.5 py-3 text-xs sm:text-[13px] text-cyan-100"
+                  data-testid="smart-import-loading-skeleton"
+                  className="rounded-xl border border-cyan-500/35 bg-gradient-to-b from-cyan-950/25 to-[#090D15] p-4 space-y-3.5"
                 >
-                  <Loader2 className="h-4.5 w-4.5 animate-spin text-cyan-400 shrink-0" aria-hidden="true" />
-                  <div>
-                    <p className="font-semibold text-cyan-200">
-                      Parsing schedule into backstage cues...
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-cyan-300/75">
-                      Extracting timings, venue hard stop, and crew notes for Stage/AV, MC, and Photo/Video.
-                    </p>
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/45 bg-cyan-500/15 text-cyan-300 shrink-0">
+                      <Loader2 className="h-4.5 w-4.5 animate-spin" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-cyan-100">
+                        Analyzing schedule structure...
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-cyan-200/75 leading-relaxed">
+                        Extracting segment timings, venue hard stop, and crew cues for Stage/AV, MC, and Videographer.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Dark-Mode Broadcast Skeleton Cue Cards */}
+                  <div className="space-y-2" aria-hidden="true">
+                    {[0, 1, 2].map((idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-lg border border-slate-800/90 bg-[#0C121D] p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <div className="h-3.5 w-24 rounded animate-broadcast-shimmer" />
+                            <div className="h-3.5 w-11 rounded animate-broadcast-shimmer" />
+                          </div>
+                          <div className="h-4 w-14 rounded animate-broadcast-shimmer" />
+                        </div>
+                        <div className="h-4 w-3/5 rounded animate-broadcast-shimmer" />
+                        <div className="h-3 w-11/12 rounded animate-broadcast-shimmer opacity-75" />
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

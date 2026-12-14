@@ -1,5 +1,6 @@
 import { PanelRightOpen, Plus, Sparkles } from 'lucide-react';
 import { CrewRoleFilter, DrawerMode, EventTimingSummary, RunSheetEvent } from '../types/runsheet';
+import { formatTimeWithDayOffset } from '../utils/schedule';
 import { ExportPrintMenu } from './ExportPrintMenu';
 
 interface TimelineSummaryStripProps {
@@ -53,7 +54,7 @@ export function TimelineSummaryStrip({
             <button
               type="button"
               onClick={onOpenRecoveryPack}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-500/60 bg-red-500/18 px-3 py-2 text-xs font-bold text-red-100 transition-colors hover:border-red-400 hover:bg-red-500/28 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+              className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-lg border border-red-500/60 bg-red-500/18 px-3 py-2 text-xs font-bold text-red-100 transition-colors hover:border-red-400 hover:bg-red-500/28 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
             >
               <span
                 aria-hidden="true"
@@ -72,7 +73,7 @@ export function TimelineSummaryStrip({
           <button
             type="button"
             onClick={onOpenSmartImport}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-indigo-400/50 bg-indigo-500/15 px-3.5 py-2 text-xs font-bold text-indigo-200 transition-colors hover:border-indigo-300/80 hover:bg-indigo-500/25 hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+            className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-lg border border-indigo-400/50 bg-indigo-500/15 px-3.5 py-2 text-xs font-bold text-indigo-200 transition-colors hover:border-indigo-300/80 hover:bg-indigo-500/25 hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
           >
             <Sparkles className="h-3.5 w-3.5 text-indigo-300 shrink-0" aria-hidden="true" />
             <span>Smart Import</span>
@@ -81,7 +82,7 @@ export function TimelineSummaryStrip({
           <button
             type="button"
             onClick={onAddCue}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 transition-colors hover:border-cyan-400/80 hover:bg-cyan-500/25 hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 transition-colors hover:border-cyan-400/80 hover:bg-cyan-500/25 hover:text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Add Cue</span>
@@ -104,7 +105,8 @@ export function TimelineSummaryStrip({
         <div className="flex items-center gap-1.5 whitespace-nowrap">
           <span className="text-slate-400">Window</span>
           <span className="tabular-clock font-semibold text-slate-100">
-            {summary.startTime} – {summary.projectedEndTime}
+            {summary.startTime} –{' '}
+            {formatTimeWithDayOffset(summary.projectedEndTime, summary.projectedEndDayOffset)}
           </span>
           <span className="tabular-clock text-slate-400">({summary.totalDurationMinutes} min)</span>
         </div>

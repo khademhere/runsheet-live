@@ -6,6 +6,7 @@ import { DisruptionConsoleModal } from './components/DisruptionConsoleModal';
 import { EventSettingsModal } from './components/EventSettingsModal';
 import { LiveStageDeck } from './components/LiveStageDeck';
 import { PrintRunSheet } from './components/PrintRunSheet';
+import { QuickTourBanner } from './components/QuickTourBanner';
 import { RoleFilterBar } from './components/RoleFilterBar';
 import { SidePanel } from './components/SidePanel';
 import { SmartImportModal } from './components/SmartImportModal';
@@ -19,6 +20,7 @@ import {
   DisruptionPresetId,
   DrawerMode,
   PersistedRunSheetState,
+  QuickTourStepId,
   RecoveryTone,
   RunSheetEvent,
 } from './types/runsheet';
@@ -43,11 +45,14 @@ import {
   formatCountdown,
   formatRealClock,
   formatSimulatedClock,
+  getShowLifecycleState,
   resetEventFromSeed,
+  startShowFirstCue,
 } from './utils/liveEngine';
 import {
   computeEventSchedule,
   computeEventSummary,
+  formatTimeWithDayOffset,
   getDefaultSelectedCueId,
 } from './utils/schedule';
 import {
@@ -69,7 +74,12 @@ import {
   buildRunSheetFilename,
   buildRunSheetMarkdown,
 } from './utils/crewTools';
-import { createDefaultState, loadRunSheetState, saveRunSheetState } from './utils/storage';
+import { markQuickTourStepDone } from './utils/quickTour';
+import {
+  createDefaultState,
+  loadRunSheetStateWithStatus,
+  saveRunSheetState,
+} from './utils/storage';
 
 interface UndoDeleteSnapshot {
   eventId: string;
@@ -93,7 +103,12 @@ function getInitialDrawerMode(initialState: PersistedRunSheetState): DrawerMode 
 }
 
 export default function App() {
-  const [state, setState] = useState<PersistedRunSheetState>(() => loadRunSheetState());
+  const initialLoadRef = useRef<ReturnType<typeof loadRunSheetStateWithStatus> | null>(null);
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = loadRunSheetStateWithStatus();
+  }
+
+  const [state, setState] = useState<PersistedRunSheetState>(() => initialLoadRef.current!.state);
   const [drawerMode, setDrawerMode] = useState<DrawerMode>(() => getInitialDrawerMode(state));
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSmartImportOpen, setIsSmartImportOpen] = useState(false);
@@ -104,11 +119,12 @@ export default function App() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-  // 5-second Undo delete toast state & confirmation/reflow-undo toast state
+  // 5-second Undo delete toast state & confirmation/reflow-undo/warning toast state
   const [undoDelete, setUndoDelete] = useState<UndoDeleteSnapshot | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const [statusToast, setStatusToast] = useState<{
     message: string;
+    tone?: 'default' | 'success' | 'warning';
     undoAction?: 'reflow';
     actionLabel?: string;
     actionType?: 'preview-alert';
@@ -139,6 +155,20 @@ export default function App() {
   useEffect(() => {
     saveRunSheetState(state);
   }, [state]);
+
+  // If browser storage was corrupted or outdated on boot, alert operator cleanly
+  useEffect(() => {
+    if (initialLoadRef.current?.recoveredFromCorruption) {
+      setStatusToast({
+        message: 'Saved browser data was corrupted — restored the 3 preloaded campus demos.',
+        tone: 'warning',
+      });
+      statusToastTimerRef.current = window.setTimeout(() => {
+        setStatusToast(null);
+        statusToastTimerRef.current = null;
+      }, 6500);
+    }
+  }, []);
 
   // Clean up timeouts on unmount
   useEffect(() => {
@@ -228,6 +258,11 @@ export default function App() {
 
   const drift = useMemo(() => computeScheduleDrift(summary), [summary]);
 
+  const { state: lifecycleState, firstUpcomingCue } = useMemo(
+    () => getShowLifecycleState(computedCues),
+    [computedCues]
+  );
+
   const onAirCue = useMemo(
     () => computedCues.find((c) => c.status === 'ON AIR') ?? null,
     [computedCues]
@@ -281,6 +316,7 @@ export default function App() {
   const showStatusToast = (
     message: string,
     options?: {
+      tone?: 'default' | 'success' | 'warning';
       undoAction?: 'reflow';
       actionLabel?: string;
       actionType?: 'preview-alert';
@@ -291,6 +327,7 @@ export default function App() {
     clearStatusToast();
     setStatusToast({
       message,
+      tone: options?.tone ?? 'success',
       undoAction: options?.undoAction,
       actionLabel: options?.actionLabel,
       actionType: options?.actionType,
@@ -341,6 +378,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       demoMode: !prev.demoMode,
+      quickTourProgress: markQuickTourStepDone(prev.quickTourProgress, 'demo-mode'),
     }));
   };
 
@@ -350,7 +388,41 @@ export default function App() {
       events: prev.events.map((ev) =>
         ev.id === activeEvent.id ? adjustActiveCueDuration(ev, deltaMinutes) : ev
       ),
+      quickTourProgress:
+        deltaMinutes > 0
+          ? markQuickTourStepDone(prev.quickTourProgress, 'cascade-delay')
+          : prev.quickTourProgress,
     }));
+  };
+
+  const handleStartShow = () => {
+    const nowMs = Date.now();
+    const { event: updatedEvent, startedCueId } = startShowFirstCue(activeEvent);
+    if (!startedCueId) return;
+
+    const startedCue = updatedEvent.cues.find((c) => c.id === startedCueId);
+    const startedIdx = updatedEvent.cues.findIndex((c) => c.id === startedCueId) + 1;
+
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((ev) => (ev.id === activeEvent.id ? updatedEvent : ev)),
+      selectedCueIdByEvent: {
+        ...prev.selectedCueIdByEvent,
+        [activeEvent.id]: startedCueId,
+      },
+      liveRuntimeByEvent: {
+        ...prev.liveRuntimeByEvent,
+        [activeEvent.id]: {
+          activeCueElapsedSeconds: 0,
+          isPaused: false,
+          lastTickAtMs: nowMs,
+        },
+      },
+    }));
+
+    showStatusToast(
+      `Show live — Cue #${String(startedIdx).padStart(2, '0')} (${startedCue?.title || 'Segment'}) is ON AIR`
+    );
   };
 
   const handleFinishNow = () => {
@@ -427,6 +499,7 @@ export default function App() {
         },
       };
     });
+    showStatusToast('Show reset to starting cue');
   };
 
   // --- Prompt 3: Manual Cue Editor CRUD & Reorder Handlers ---
@@ -589,6 +662,7 @@ export default function App() {
       },
     }));
     setDrawerMode('cue');
+    showStatusToast(`Restored "${snapshot.deletedTitle}"`);
   };
 
   const handleReorderCue = (fromIndex: number, toIndex: number) => {
@@ -678,7 +752,6 @@ export default function App() {
 
   const handleResetAllDemos = () => {
     clearUndoToast();
-    clearStatusToast();
     const fresh = createDefaultState();
     setState(fresh);
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
@@ -686,6 +759,7 @@ export default function App() {
     } else {
       setDrawerMode('closed');
     }
+    showStatusToast('Restored all 3 preloaded campus demos');
   };
 
   // --- Prompt 4: Smart Schedule Import Confirmation Handlers ---
@@ -1043,12 +1117,16 @@ export default function App() {
             reflowedCueIds: result.modifiedCueIds,
           },
         },
+        quickTourProgress: markQuickTourStepDone(prev.quickTourProgress, 'disruption-reflow'),
       };
     });
 
     triggerReflowFlash(result.modifiedCueIds);
     showStatusToast(
-      `Reflow applied · Ends ${afterSummary.projectedEndTime}`,
+      `Reflow applied · Ends ${formatTimeWithDayOffset(
+        afterSummary.projectedEndTime,
+        afterSummary.projectedEndDayOffset
+      )}`,
       { undoAction: 'reflow', durationMs: 6500 }
     );
   };
@@ -1142,7 +1220,75 @@ export default function App() {
   // --- Prompt 7: Role Filter, Copy Crew Alert, Markdown Download, & Print ---
 
   const handleSelectRoleFilter = (role: CrewRoleFilter) => {
-    setState((prev) => (prev.roleFilter === role ? prev : { ...prev, roleFilter: role }));
+    setState((prev) => ({
+      ...prev,
+      roleFilter: role,
+      quickTourProgress:
+        role !== 'all'
+          ? markQuickTourStepDone(prev.quickTourProgress, 'role-view')
+          : prev.quickTourProgress,
+    }));
+  };
+
+  // --- Prompt 8: Quick Demo Tour Banner Handlers ---
+
+  const handleDismissQuickTour = () => {
+    setState((prev) => ({
+      ...prev,
+      quickTourDismissed: true,
+    }));
+  };
+
+  const handleToggleQuickTour = () => {
+    setState((prev) => ({
+      ...prev,
+      quickTourDismissed: !prev.quickTourDismissed,
+    }));
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleReopenQuickTour = () => {
+    setState((prev) => ({
+      ...prev,
+      quickTourDismissed: false,
+    }));
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleRunQuickTourStep = (stepId: QuickTourStepId) => {
+    switch (stepId) {
+      case 'demo-mode':
+        handleToggleDemoMode();
+        return;
+      case 'cascade-delay':
+        if (onAirCue) {
+          handleAdjustActiveDuration(5);
+        } else if (lifecycleState === 'ready') {
+          handleStartShow();
+        } else {
+          showStatusToast('Start or reset a show with an ON AIR cue to test +5m cascading.', {
+            tone: 'warning',
+          });
+        }
+        return;
+      case 'disruption-reflow':
+        if (activeDisruption?.pack && !activeDisruption.reflowApplied) {
+          setDrawerMode('disruption');
+        } else {
+          setIsDisruptionConsoleOpen(true);
+        }
+        return;
+      case 'role-view':
+        handleSelectRoleFilter(state.roleFilter === 'mc' ? 'video' : 'mc');
+        return;
+      case 'crew-alert':
+        void handleCopyCrewAlert();
+        return;
+    }
   };
 
   const copyTextToClipboard = async (text: string): Promise<boolean> => {
@@ -1185,6 +1331,11 @@ export default function App() {
       roleFilter: state.roleFilter,
       activeDisruption,
     });
+
+    setState((prev) => ({
+      ...prev,
+      quickTourProgress: markQuickTourStepDone(prev.quickTourProgress, 'crew-alert'),
+    }));
 
     const copied = await copyTextToClipboard(alertText);
     if (copied) {
@@ -1257,28 +1408,43 @@ export default function App() {
           summary={summary}
           isDisruptionConsoleOpen={isDisruptionConsoleOpen}
           hasActiveDisruption={activeDisruption !== null}
+          isQuickTourVisible={!state.quickTourDismissed}
           onSelectEvent={handleSelectEvent}
           onOpenEventSettings={() => setIsSettingsOpen(true)}
+          onToggleQuickTour={handleToggleQuickTour}
           onToggleDemoMode={handleToggleDemoMode}
           onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
         />
 
-        <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
+        <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6 space-y-4">
+          {!state.quickTourDismissed && (
+            <QuickTourBanner
+              progress={state.quickTourProgress}
+              onRunStepAction={handleRunQuickTourStep}
+              onDismiss={handleDismissQuickTour}
+            />
+          )}
+
           <div className="flex items-stretch gap-6">
             {/* Main Live Desk & Timeline Canvas */}
             <div className="min-w-0 flex-1 space-y-4">
               {computedCues.length > 0 && (
                 <LiveStageDeck
+                  lifecycleState={lifecycleState}
+                  firstUpcomingCue={firstUpcomingCue}
                   onAirCue={onAirCue}
                   nextUpCue={nextUpCue}
                   countdown={countdown}
                   isPaused={activeRuntime.isPaused}
                   summary={summary}
+                  drift={drift}
                   roleFilter={state.roleFilter}
                   onAdjustDuration={handleAdjustActiveDuration}
                   onFinishNow={handleFinishNow}
                   onTogglePause={handleTogglePause}
                   onSelectCue={handleSelectCue}
+                  onStartShow={handleStartShow}
+                  onDownloadMarkdown={handleDownloadMarkdown}
                   onResetEvent={handleResetEvent}
                 />
               )}
@@ -1424,6 +1590,9 @@ export default function App() {
               onApplyReflowClick={handleApplyReflowClick}
               onUndoReflow={handleUndoReflow}
               onDismissCrisis={handleDismissCrisis}
+              onCopyScriptSuccess={() =>
+                showStatusToast('MC Emergency Script copied — ready for stage')
+              }
             />
           </div>
         </main>
@@ -1454,6 +1623,7 @@ export default function App() {
           onCreateBlankEvent={handleCreateBlankEvent}
           onDeleteEvent={handleDeleteCurrentEvent}
           onResetAllDemos={handleResetAllDemos}
+          onReopenQuickTour={handleReopenQuickTour}
         />
 
         {/* Smart Schedule Import Modal */}
@@ -1483,11 +1653,11 @@ export default function App() {
           />
         )}
 
-        {/* Confirmation / Reflow Undo / Crew Alert Preview Toast */}
+        {/* Confirmation / Reflow Undo / Crew Alert Preview / Storage Recovery Toast */}
         {!undoDelete && statusToast && (
           <UndoToast
             message={statusToast.message}
-            tone="success"
+            tone={statusToast.tone ?? 'success'}
             onUndo={statusToast.undoAction === 'reflow' ? handleUndoReflow : undefined}
             actionLabel={statusToast.actionLabel}
             onAction={

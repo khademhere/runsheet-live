@@ -39,6 +39,7 @@ interface RecoveryPackPanelProps {
   onApplyReflowClick: () => void;
   onUndoReflow: () => void;
   onDismissCrisis: () => void;
+  onCopyScriptSuccess?: () => void;
 }
 
 function renderScriptParagraphs(script: string) {
@@ -97,6 +98,7 @@ export function RecoveryPackPanel({
   onApplyReflowClick,
   onUndoReflow,
   onDismissCrisis,
+  onCopyScriptSuccess,
 }: RecoveryPackPanelProps) {
   const [copiedScript, setCopiedScript] = useState(false);
 
@@ -115,6 +117,7 @@ export function RecoveryPackPanel({
         document.body.removeChild(textarea);
       }
       setCopiedScript(true);
+      onCopyScriptSuccess?.();
       window.setTimeout(() => setCopiedScript(false), 2200);
     } catch {
       setCopiedScript(false);
@@ -195,10 +198,10 @@ export function RecoveryPackPanel({
               onClick={onRegeneratePlan}
               aria-label="Regenerate AI recovery plan"
               title="Regenerate AI recovery plan"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-400/45 bg-indigo-500/15 text-indigo-200 transition-colors hover:border-indigo-300 hover:bg-indigo-500/25 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+              className="inline-flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-indigo-400/45 bg-indigo-500/15 text-indigo-200 transition-colors hover:border-indigo-300 hover:bg-indigo-500/25 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isGenerating ? 'animate-spin' : ''}`}
+                className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${isGenerating ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
             </button>
@@ -206,7 +209,7 @@ export function RecoveryPackPanel({
             <button
               type="button"
               onClick={onDismissCrisis}
-              className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-700/90 bg-[#121826] px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-200 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex min-h-[44px] sm:min-h-[38px] items-center rounded-lg border border-slate-700/90 bg-[#121826] px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-200 whitespace-nowrap shrink-0 cursor-pointer"
             >
               Dismiss Crisis
             </button>
@@ -278,12 +281,13 @@ export function RecoveryPackPanel({
         </div>
       </div>
 
-      {/* Broadcast-Style Live AI Loading State */}
+      {/* Broadcast-Style Live AI Skeleton Loading State */}
       {isGenerating && (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-xl border border-cyan-500/40 bg-gradient-to-b from-cyan-950/25 to-[#0D131F] p-5 space-y-3"
+          data-testid="recovery-loading-skeleton"
+          className="rounded-xl border border-cyan-500/40 bg-gradient-to-b from-cyan-950/25 to-[#0D131F] p-4 space-y-3.5"
         >
           <div className="flex items-start gap-3">
             <div className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/45 bg-cyan-500/15 text-cyan-300 shrink-0">
@@ -291,7 +295,7 @@ export function RecoveryPackPanel({
             </div>
             <div className="min-w-0">
               <h4 className="text-sm font-bold text-slate-50">
-                Generating coordinated crew recovery plan...
+                Drafting crew recovery pack &amp; schedule reflow...
               </h4>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
                 Your live timeline shift is already active. Building executable Schedule Fix trims,
@@ -304,17 +308,32 @@ export function RecoveryPackPanel({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            {['Schedule Fix', 'MC Script', 'Camera Pivot', 'Backstage Tasks'].map((slot) => (
+          {/* 4-Card Dark Broadcast Shimmer Skeletons */}
+          <div className="space-y-2.5" aria-hidden="true">
+            {[
+              { title: '1. Schedule Fix', accent: 'border-amber-500/30', lines: 2 },
+              { title: '2. MC Emergency Script', accent: 'border-cyan-500/30', lines: 3 },
+              { title: '3. Videographer / Media Pivot', accent: 'border-violet-500/30', lines: 2 },
+              { title: '4. Backstage Lead Checklist', accent: 'border-emerald-500/30', lines: 2 },
+            ].map((card) => (
               <div
-                key={slot}
-                className="flex items-center gap-2 rounded-lg border border-slate-800/80 bg-[#090D15] px-2.5 py-2 text-[11px] font-medium text-slate-400"
+                key={card.title}
+                className={`rounded-lg border ${card.accent} bg-[#090D15] p-3 space-y-2`}
               >
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-cyan-400/80 animate-pulse shrink-0"
-                />
-                <span>{slot}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {card.title}
+                  </span>
+                  <div className="h-3 w-14 rounded animate-broadcast-shimmer" />
+                </div>
+                {Array.from({ length: card.lines }).map((_, i) => (
+                  <div
+                    key={i}
+                    className={`h-3 rounded animate-broadcast-shimmer ${
+                      i === card.lines - 1 ? 'w-3/4 opacity-70' : 'w-full'
+                    }`}
+                  />
+                ))}
               </div>
             ))}
           </div>
@@ -562,7 +581,7 @@ export function RecoveryPackPanel({
                 <button
                   type="button"
                   onClick={() => handleCopyScript(pack.mcScript)}
-                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+                  className={`inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                     copiedScript
                       ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
                       : 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/25 hover:text-white'

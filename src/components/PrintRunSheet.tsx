@@ -14,6 +14,7 @@ import {
   getRoleOption,
 } from '../utils/crewTools';
 import { getRecoveryToneLabel } from '../utils/disruption';
+import { formatTimeWithDayOffset } from '../utils/schedule';
 
 interface PrintRunSheetProps {
   event: RunSheetEvent;
@@ -70,7 +71,7 @@ export function PrintRunSheet({
           <div>
             <span className="text-slate-600">Projected End: </span>
             <span className="tabular-clock font-bold text-slate-950">
-              {summary.projectedEndTime}
+              {formatTimeWithDayOffset(summary.projectedEndTime, summary.projectedEndDayOffset)}
             </span>
           </div>
           <div>
@@ -114,9 +115,9 @@ export function PrintRunSheet({
           {computedCues.map((cue) => {
             const isCut = cue.status === 'CUT';
             const isDone = cue.status === 'DONE';
-            const timeLabel = isCut
-              ? `Cut @ ${cue.startTime}`
-              : `${cue.startTime}–${cue.endTime}`;
+            const startLabel = formatTimeWithDayOffset(cue.startTime, cue.startDayOffset);
+            const endLabel = formatTimeWithDayOffset(cue.endTime, cue.endDayOffset);
+            const timeLabel = isCut ? `Cut @ ${startLabel}` : `${startLabel}–${endLabel}`;
 
             return (
               <tr

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
+  Compass,
   Plus,
   RotateCcw,
   Settings,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { EventTimingSummary, RunSheetEvent } from '../types/runsheet';
+import { formatTimeWithDayOffset } from '../utils/schedule';
 
 interface EventSettingsModalProps {
   isOpen: boolean;
@@ -25,6 +27,7 @@ interface EventSettingsModalProps {
   onCreateBlankEvent: () => void;
   onDeleteEvent: () => void;
   onResetAllDemos: () => void;
+  onReopenQuickTour: () => void;
 }
 
 export function EventSettingsModal({
@@ -38,6 +41,7 @@ export function EventSettingsModal({
   onCreateBlankEvent,
   onDeleteEvent,
   onResetAllDemos,
+  onReopenQuickTour,
 }: EventSettingsModalProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
@@ -213,7 +217,7 @@ export function EventSettingsModal({
                     summary.isOverHardStop ? 'text-red-300' : 'text-slate-100'
                   }`}
                 >
-                  {summary.projectedEndTime}
+                  {formatTimeWithDayOffset(summary.projectedEndTime, summary.projectedEndDayOffset)}
                 </span>
               </span>
               <span className="tabular-clock">
@@ -354,6 +358,18 @@ export function EventSettingsModal({
                   <span>Reset Preloaded Demos</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  onReopenQuickTour();
+                  onClose();
+                }}
+                className="mt-2 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400/60 hover:bg-cyan-500/20 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+              >
+                <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Reopen Quick Demo Tour</span>
+              </button>
             </div>
           </div>
         </div>

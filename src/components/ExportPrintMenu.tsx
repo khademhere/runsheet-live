@@ -50,7 +50,7 @@ export function ExportPrintMenu({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+        className={`inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
           isOpen
             ? 'border-cyan-400/70 bg-[#152033] text-cyan-100'
             : 'border-slate-700/85 bg-[#121826] text-slate-200 hover:border-slate-600 hover:text-white'

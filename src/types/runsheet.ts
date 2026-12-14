@@ -27,12 +27,15 @@ export interface ComputedCue extends CueItem {
   endTime: string; // HH:MM
   startMinutes: number;
   endMinutes: number;
+  startDayOffset: number; // 0 = same day, 1 = +1d after midnight, etc.
+  endDayOffset: number;
   isPastHardStop: boolean;
 }
 
 export interface EventTimingSummary {
   startTime: string;
   projectedEndTime: string;
+  projectedEndDayOffset: number;
   hardStopTime: string;
   totalSegments: number;
   activeSegments: number;
@@ -141,12 +144,23 @@ export interface ActiveDisruption {
 
 export type CrewRoleFilter = 'all' | 'mc' | 'av' | 'video';
 
+export type QuickTourStepId =
+  | 'demo-mode'
+  | 'cascade-delay'
+  | 'disruption-reflow'
+  | 'role-view'
+  | 'crew-alert';
+
+export type QuickTourProgress = Record<QuickTourStepId, boolean>;
+
 export interface PersistedRunSheetState {
   version: number;
   activeEventId: string;
   demoMode: boolean;
   recoveryTone: RecoveryTone;
   roleFilter: CrewRoleFilter;
+  quickTourDismissed: boolean;
+  quickTourProgress: QuickTourProgress;
   selectedCueIdByEvent: Record<string, string>;
   liveRuntimeByEvent: Record<string, EventLiveRuntime>;
   activeDisruptionByEvent: Record<string, ActiveDisruption | null>;

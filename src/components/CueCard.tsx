@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ComputedCue, CrewRoleFilter } from '../types/runsheet';
 import { getRoleOption } from '../utils/crewTools';
+import { formatTimeWithDayOffset } from '../utils/schedule';
 import { StatusBadge } from './StatusBadge';
 
 interface CueCardProps {
@@ -119,7 +120,9 @@ export function CueCard({
       ? 'ring-2 ring-cyan-300 border-cyan-400'
       : '';
 
-  const timeRangeLabel = isCut ? `Cut @ ${cue.startTime}` : `${cue.startTime} – ${cue.endTime}`;
+  const startDisplay = formatTimeWithDayOffset(cue.startTime, cue.startDayOffset);
+  const endDisplay = formatTimeWithDayOffset(cue.endTime, cue.endDayOffset);
+  const timeRangeLabel = isCut ? `Cut @ ${startDisplay}` : `${startDisplay} – ${endDisplay}`;
   const displayTitle = cue.title.trim() || 'Untitled Segment';
   const activeRoleMeta = getRoleOption(roleFilter);
 
@@ -155,17 +158,17 @@ export function CueCard({
       onDragEnd={onDragEnd}
       className={`group flex items-stretch overflow-hidden rounded-xl border transition-all duration-300 ${surfaceClass} ${reflowHighlightClass} ${selectedRingClass} ${dragClass}`}
     >
-      {/* Left Rail: Desktop Drag Handle + One-Thumb Move Up / Down Controls */}
-      <div className="flex w-10 sm:w-11 shrink-0 flex-col items-center justify-between border-r border-slate-800/75 bg-[#090D15]/70 py-1.5">
+      {/* Left Rail: Desktop Drag Handle + One-Thumb 44px Move Up / Down Controls */}
+      <div className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-slate-800/75 bg-[#090D15]/70 py-1 gap-1">
         <button
           type="button"
           disabled={!canMoveUp}
           onClick={() => onMove(zeroBasedIndex, -1)}
           aria-label={`Move ${displayTitle} up`}
           title="Move up"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-800/90 hover:text-cyan-200 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400"
+          className="inline-flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-800/90 hover:text-cyan-200 active:bg-slate-800 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400"
         >
-          <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
         </button>
 
         <div
@@ -182,9 +185,9 @@ export function CueCard({
           onClick={() => onMove(zeroBasedIndex, 1)}
           aria-label={`Move ${displayTitle} down`}
           title="Move down"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-800/90 hover:text-cyan-200 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400"
+          className="inline-flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-800/90 hover:text-cyan-200 active:bg-slate-800 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400"
         >
-          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
         </button>
       </div>
 

@@ -8,6 +8,7 @@ import {
   ScheduleDriftInfo,
 } from '../types/runsheet';
 import { getRecoveryToneLabel } from './disruption';
+import { formatTimeWithDayOffset } from './schedule';
 
 export interface CrewRoleOption {
   value: CrewRoleFilter;
@@ -187,11 +188,16 @@ export function buildCrewAlertMessage({
   const roleSuffix = roleFilter !== 'all' ? ` · ${getRoleLabel(roleFilter)}` : '';
   const lines: string[] = [];
 
+  const projectedEndDisplay = formatTimeWithDayOffset(
+    summary.projectedEndTime,
+    summary.projectedEndDayOffset
+  );
+
   lines.push(`${headerIcon} SHOW UPDATE — ${eventTitle} (${drift.label})${roleSuffix}`);
 
   if (summary.isOverHardStop) {
     lines.push(
-      `⚠️ HARD STOP OVERRUN: Projected finish ${summary.projectedEndTime} is +${summary.overrunMinutes}m past ${summary.hardStopTime} venue cutoff!`
+      `⚠️ HARD STOP OVERRUN: Projected finish ${projectedEndDisplay} is +${summary.overrunMinutes}m past ${summary.hardStopTime} venue cutoff!`
     );
   }
 
@@ -209,13 +215,16 @@ export function buildCrewAlertMessage({
         : `${countdown.display} left`
       : `${onAirCue.durationMinutes}m`;
     const pauseTag = isPaused ? ' · PAUSED' : '';
+    const onAirEnd = formatTimeWithDayOffset(onAirCue.endTime, onAirCue.endDayOffset);
     lines.push(
-      `🔴 ON AIR: ${onAirCue.title} (${onAirCue.startTime}–${onAirCue.endTime} | ${timerStatus}${pauseTag})`
+      `🔴 ON AIR: ${onAirCue.title} (${onAirCue.startTime}–${onAirEnd} | ${timerStatus}${pauseTag})`
     );
     const onAirHighlight = buildRoleCueHighlight(onAirCue, roleFilter);
     if (onAirHighlight) {
       lines.push(`   ${onAirHighlight}`);
     }
+  } else if (computedCues.length === 0) {
+    lines.push('📋 ON AIR: No cues scheduled yet');
   } else {
     lines.push('🏁 ON AIR: No active segment (show completed or standby)');
   }
@@ -234,8 +243,9 @@ export function buildCrewAlertMessage({
     nextUpcoming.forEach((cue, i) => {
       const marker = i === 0 ? 'NEXT' : `#${String(cue.index).padStart(2, '0')}`;
       const pastStopFlag = cue.isPastHardStop ? ' [PAST HARD STOP]' : '';
+      const cueEnd = formatTimeWithDayOffset(cue.endTime, cue.endDayOffset);
       lines.push(
-        `• [${marker}] ${cue.startTime}–${cue.endTime} — ${cue.title} (${cue.durationMinutes}m)${pastStopFlag}`
+        `• [${marker}] ${cue.startTime}–${cueEnd} — ${cue.title} (${cue.durationMinutes}m)${pastStopFlag}`
       );
       const highlight = buildRoleCueHighlight(cue, roleFilter);
       if (highlight) {
@@ -246,8 +256,8 @@ export function buildCrewAlertMessage({
 
   lines.push('');
   const finishComparison = summary.isOverHardStop
-    ? `Projected Finish: ${summary.projectedEndTime} (Hard Stop: ${summary.hardStopTime} — OVER by +${summary.overrunMinutes}m)`
-    : `Projected Finish: ${summary.projectedEndTime} (Hard Stop: ${summary.hardStopTime} — ${summary.bufferMinutes}m buffer)`;
+    ? `Projected Finish: ${projectedEndDisplay} (Hard Stop: ${summary.hardStopTime} — OVER by +${summary.overrunMinutes}m)`
+    : `Projected Finish: ${projectedEndDisplay} (Hard Stop: ${summary.hardStopTime} — ${summary.bufferMinutes}m buffer)`;
   lines.push(`⏱️ ${finishComparison}`);
 
   const clockTag = demoMode ? `${showClockText} SIM` : showClockText;
@@ -309,13 +319,18 @@ export function buildRunSheetMarkdown({
     ? `OVER HARD STOP (+${summary.overrunMinutes}m)`
     : `${summary.bufferMinutes}m buffer`;
 
+  const projectedEndDisplay = formatTimeWithDayOffset(
+    summary.projectedEndTime,
+    summary.projectedEndDayOffset
+  );
+
   const lines: string[] = [];
   lines.push(`# ${title}`);
   lines.push('');
   lines.push(`- **Venue:** ${venue}`);
   lines.push(`- **Start Time:** ${summary.startTime}`);
   lines.push(`- **Venue Hard Stop:** ${summary.hardStopTime}`);
-  lines.push(`- **Projected End Time:** ${summary.projectedEndTime} (${hardStopStatus})`);
+  lines.push(`- **Projected End Time:** ${projectedEndDisplay} (${hardStopStatus})`);
   lines.push(`- **Schedule Drift:** ${drift.label}`);
   lines.push(`- **Active Crew View:** ${getRoleLabel(roleFilter)}`);
   lines.push(`- **Exported:** ${formatExportTimestamp(exportedAt)}`);
@@ -329,7 +344,12 @@ export function buildRunSheetMarkdown({
 
   for (const cue of computedCues) {
     const num = String(cue.index).padStart(2, '0');
-    const timeRange = cue.status === 'CUT' ? `Cut @ ${cue.startTime}` : `${cue.startTime}–${cue.endTime}`;
+    const startDisplay = formatTimeWithDayOffset(cue.startTime, cue.startDayOffset);
+    const endDisplay = formatTimeWithDayOffset(cue.endTime, cue.endDayOffset);
+    const timeRange =
+      cue.status === 'CUT'
+        ? `Cut @ ${startDisplay}`
+        : `${cue.startTime}–${endDisplay}`;
     const statusLabel = cue.isPastHardStop ? `${cue.status} (PAST HARD STOP)` : cue.status;
     lines.push(
       `| ${num} | ${timeRange} | ${cue.durationMinutes} min | ${escapeMarkdownCell(statusLabel)} | ${escapeMarkdownCell(cue.title || 'Untitled Segment')} | ${escapeMarkdownCell(cue.stageAvNote)} | ${escapeMarkdownCell(cue.mcCue)} | ${escapeMarkdownCell(cue.videographerNote)} |`

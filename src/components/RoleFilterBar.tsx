@@ -40,7 +40,7 @@ export function RoleFilterBar({
   return (
     <div
       data-testid="role-filter-bar"
-      className="sticky top-[128px] lg:top-[64px] z-20 -mx-1 rounded-xl border border-slate-800/95 bg-[#0A0F18]/95 px-2.5 py-2 backdrop-blur-md shadow-lg shadow-black/40 sm:mx-0 sm:px-3 print:hidden"
+      className="sticky top-[148px] lg:top-[64px] z-20 -mx-1 rounded-xl border border-slate-800/95 bg-[#0A0F18]/95 px-2.5 py-2 backdrop-blur-md shadow-lg shadow-black/40 sm:mx-0 sm:px-3 print:hidden"
     >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         {/* Horizontal Role Pill Strip (never overflows page) */}
@@ -58,7 +58,7 @@ export function RoleFilterBar({
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => onSelectRole(option.value)}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+                className={`inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                   isActive
                     ? ACTIVE_PILL_STYLES[option.value]
                     : 'border-slate-800 bg-[#0E1420] text-slate-400 hover:border-slate-700 hover:text-slate-100'
@@ -82,7 +82,7 @@ export function RoleFilterBar({
           type="button"
           onClick={onCopyCrewAlert}
           data-testid="copy-crew-alert-btn"
-          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+          className={`inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
             justCopiedAlert
               ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
               : 'border-cyan-400/55 bg-cyan-500/15 text-cyan-100 hover:border-cyan-300 hover:bg-cyan-500/25 hover:text-white'
