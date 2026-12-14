@@ -16,6 +16,7 @@ import {
 import {
   ActiveDisruption,
   ComputedCue,
+  CrewRoleFilter,
   CueItem,
   DrawerMode,
   RecoveryTone,
@@ -29,7 +30,10 @@ interface SidePanelProps {
   selectedCue: ComputedCue | null;
   totalCues: number;
   hardStopTime: string;
+  roleFilter: CrewRoleFilter;
   activeDisruption: ActiveDisruption | null;
+  isGeneratingRecovery: boolean;
+  recoveryError: string | null;
   onClose: () => void;
   onSelectTab: (tab: 'cue' | 'disruption') => void;
   onSelectCueByOffset: (offset: -1 | 1) => void;
@@ -47,8 +51,10 @@ interface SidePanelProps {
   onSimulateSampleCrisis: () => void;
   onLoadSamplePackIntoActive: () => void;
   onChangeActiveTone: (tone: RecoveryTone) => void;
+  onRegeneratePlan: () => void;
   onToggleChecklistItem: (itemId: string) => void;
   onApplyReflowClick: () => void;
+  onUndoReflow: () => void;
   onDismissCrisis: () => void;
 }
 
@@ -97,7 +103,10 @@ export function SidePanel({
   selectedCue,
   totalCues,
   hardStopTime,
+  roleFilter,
   activeDisruption,
+  isGeneratingRecovery,
+  recoveryError,
   onClose,
   onSelectTab,
   onSelectCueByOffset,
@@ -110,8 +119,10 @@ export function SidePanel({
   onSimulateSampleCrisis,
   onLoadSamplePackIntoActive,
   onChangeActiveTone,
+  onRegeneratePlan,
   onToggleChecklistItem,
   onApplyReflowClick,
+  onUndoReflow,
   onDismissCrisis,
 }: SidePanelProps) {
   const isDesktop = useIsDesktop();
@@ -220,12 +231,17 @@ export function SidePanel({
         <RecoveryPackPanel
           activeDisruption={activeDisruption}
           hardStopTime={hardStopTime}
+          roleFilter={roleFilter}
+          isGenerating={isGeneratingRecovery}
+          generationError={recoveryError}
           onOpenDisruptionConsole={onOpenDisruptionConsole}
           onSimulateSampleCrisis={onSimulateSampleCrisis}
           onLoadSamplePackIntoActive={onLoadSamplePackIntoActive}
           onChangeActiveTone={onChangeActiveTone}
+          onRegeneratePlan={onRegeneratePlan}
           onToggleChecklistItem={onToggleChecklistItem}
           onApplyReflowClick={onApplyReflowClick}
+          onUndoReflow={onUndoReflow}
           onDismissCrisis={onDismissCrisis}
         />
       ) : selectedCue ? (
@@ -531,7 +547,7 @@ export function SidePanel({
     return (
       <aside
         aria-label={mode === 'disruption' ? 'Crew Recovery Pack' : 'Cue Editor'}
-        className="w-[390px] xl:w-[420px] shrink-0"
+        className="w-[390px] xl:w-[420px] shrink-0 print:hidden"
       >
         <div className="sticky top-[76px] flex max-h-[calc(100vh-96px)] flex-col overflow-hidden rounded-xl border border-slate-800/90 bg-[#0D121C]">
           {panelBody}
@@ -541,7 +557,7 @@ export function SidePanel({
   }
 
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 print:hidden" role="dialog" aria-modal="true">
       <button
         type="button"
         aria-label="Dismiss panel backdrop"

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListPlus, Plus, Sparkles } from 'lucide-react';
+import { CrewAlertModal } from './components/CrewAlertModal';
 import { CueCard } from './components/CueCard';
 import { DisruptionConsoleModal } from './components/DisruptionConsoleModal';
 import { EventSettingsModal } from './components/EventSettingsModal';
 import { LiveStageDeck } from './components/LiveStageDeck';
+import { PrintRunSheet } from './components/PrintRunSheet';
+import { RoleFilterBar } from './components/RoleFilterBar';
 import { SidePanel } from './components/SidePanel';
 import { SmartImportModal } from './components/SmartImportModal';
 import { TimelineSummaryStrip } from './components/TimelineSummaryStrip';
@@ -11,6 +14,7 @@ import { TopBroadcastBar } from './components/TopBroadcastBar';
 import { UndoToast } from './components/UndoToast';
 import { SEED_EVENTS } from './data/seedEvents';
 import {
+  CrewRoleFilter,
   CueItem,
   DisruptionPresetId,
   DrawerMode,
@@ -48,8 +52,10 @@ import {
 } from './utils/schedule';
 import {
   applyDisruptionDelayToEvent,
+  applyScheduleFixOperations,
   buildSampleChiefGuestRecoveryPack,
   createActiveDisruption,
+  normalizeAiRecoveryPack,
   switchDisruptionTone,
   toggleDisruptionChecklistItem,
 } from './utils/disruption';
@@ -58,6 +64,11 @@ import {
   buildImportedEvent,
   ParsedScheduleDraft,
 } from './utils/smartImport';
+import {
+  buildCrewAlertMessage,
+  buildRunSheetFilename,
+  buildRunSheetMarkdown,
+} from './utils/crewTools';
 import { createDefaultState, loadRunSheetState, saveRunSheetState } from './utils/storage';
 
 interface UndoDeleteSnapshot {
@@ -93,18 +104,43 @@ export default function App() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-  // 5-second Undo delete toast state & confirmation toast state
+  // 5-second Undo delete toast state & confirmation/reflow-undo toast state
   const [undoDelete, setUndoDelete] = useState<UndoDeleteSnapshot | null>(null);
   const undoTimerRef = useRef<number | null>(null);
-  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [statusToast, setStatusToast] = useState<{
+    message: string;
+    undoAction?: 'reflow';
+    actionLabel?: string;
+    actionType?: 'preview-alert';
+  } | null>(null);
   const statusToastTimerRef = useRef<number | null>(null);
+
+  // Prompt 7: Crew Alert broadcast preview / clipboard fallback state
+  const [justCopiedAlert, setJustCopiedAlert] = useState(false);
+  const copiedAlertTimerRef = useRef<number | null>(null);
+  const [crewAlertModal, setCrewAlertModal] = useState<{
+    isOpen: boolean;
+    message: string;
+    clipboardBlocked: boolean;
+  }>({
+    isOpen: false,
+    message: '',
+    clipboardBlocked: false,
+  });
+
+  // Live AI Crew Recovery state & brief reflow card flash state
+  const [isGeneratingRecovery, setIsGeneratingRecovery] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const recoveryRequestIdRef = useRef(0);
+  const [reflowFlashCueIds, setReflowFlashCueIds] = useState<string[]>([]);
+  const reflowFlashTimerRef = useRef<number | null>(null);
 
   // Persist every state change cleanly to browser localStorage
   useEffect(() => {
     saveRunSheetState(state);
   }, [state]);
 
-  // Clean up toast timeouts on unmount
+  // Clean up timeouts on unmount
   useEffect(() => {
     return () => {
       if (undoTimerRef.current !== null) {
@@ -112,6 +148,12 @@ export default function App() {
       }
       if (statusToastTimerRef.current !== null) {
         window.clearTimeout(statusToastTimerRef.current);
+      }
+      if (reflowFlashTimerRef.current !== null) {
+        window.clearTimeout(reflowFlashTimerRef.current);
+      }
+      if (copiedAlertTimerRef.current !== null) {
+        window.clearTimeout(copiedAlertTimerRef.current);
       }
     };
   }, []);
@@ -236,17 +278,45 @@ export default function App() {
     setStatusToast(null);
   };
 
-  const showStatusToast = (message: string) => {
+  const showStatusToast = (
+    message: string,
+    options?: {
+      undoAction?: 'reflow';
+      actionLabel?: string;
+      actionType?: 'preview-alert';
+      durationMs?: number;
+    }
+  ) => {
     clearUndoToast();
     clearStatusToast();
-    setStatusToast(message);
+    setStatusToast({
+      message,
+      undoAction: options?.undoAction,
+      actionLabel: options?.actionLabel,
+      actionType: options?.actionType,
+    });
     statusToastTimerRef.current = window.setTimeout(() => {
       setStatusToast(null);
       statusToastTimerRef.current = null;
-    }, 4500);
+    }, options?.durationMs ?? 4500);
+  };
+
+  const triggerReflowFlash = (cueIds: string[]) => {
+    if (reflowFlashTimerRef.current !== null) {
+      window.clearTimeout(reflowFlashTimerRef.current);
+    }
+    setReflowFlashCueIds(cueIds);
+    reflowFlashTimerRef.current = window.setTimeout(() => {
+      setReflowFlashCueIds([]);
+      reflowFlashTimerRef.current = null;
+    }, 2800);
   };
 
   const handleSelectEvent = (eventId: string) => {
+    recoveryRequestIdRef.current += 1;
+    setIsGeneratingRecovery(false);
+    setRecoveryError(null);
+    setReflowFlashCueIds([]);
     setState((prev) => {
       if (prev.activeEventId === eventId) return prev;
       const target = prev.events.find((ev) => ev.id === eventId);
@@ -701,7 +771,96 @@ export default function App() {
     );
   };
 
-  // --- Prompt 5: Disruption Console & Zero-API Crew Recovery Pack Handlers ---
+  // --- Prompts 5 & 6: Disruption Console, Live AI Crew Recovery, & One-Click Reflow ---
+
+  const requestAiRecoveryPack = async (params: {
+    targetEvent: RunSheetEvent;
+    disruptionId: string;
+    disruptionTitle: string;
+    delayMinutes: number;
+    tone: RecoveryTone;
+  }) => {
+    const requestId = ++recoveryRequestIdRef.current;
+    setIsGeneratingRecovery(true);
+    setRecoveryError(null);
+
+    const targetComputed = computeEventSchedule(params.targetEvent);
+    const targetSummary = computeEventSummary(params.targetEvent, targetComputed);
+
+    try {
+      const response = await fetch('/api/recovery-pack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventTitle: params.targetEvent.title,
+          venue: params.targetEvent.venue,
+          hardStopTime: params.targetEvent.hardStopTime,
+          projectedEndTime: targetSummary.projectedEndTime,
+          overrunMinutes: targetSummary.overrunMinutes,
+          disruptionTitle: params.disruptionTitle,
+          delayMinutes: params.delayMinutes,
+          tone: params.tone,
+          cues: targetComputed.map((cue) => ({
+            id: cue.id,
+            title: cue.title,
+            status: cue.status,
+            durationMinutes: cue.durationMinutes,
+            startTime: cue.startTime,
+            endTime: cue.endTime,
+          })),
+        }),
+      });
+
+      let data: Record<string, unknown> = {};
+      try {
+        data = (await response.json()) as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+
+      if (requestId !== recoveryRequestIdRef.current) return;
+
+      if (!response.ok) {
+        const errMsg =
+          typeof data.error === 'string' && data.error.trim().length > 0
+            ? data.error.trim()
+            : 'Could not generate an AI recovery plan right now. Your timeline shift is active—retry or load the Zero-API Sample Pack.';
+        setRecoveryError(errMsg);
+        setIsGeneratingRecovery(false);
+        return;
+      }
+
+      const aiPack = normalizeAiRecoveryPack(data, params.targetEvent);
+      setState((prev) => {
+        const existing = prev.activeDisruptionByEvent[params.targetEvent.id];
+        if (!existing || existing.id !== params.disruptionId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          activeDisruptionByEvent: {
+            ...prev.activeDisruptionByEvent,
+            [params.targetEvent.id]: {
+              ...existing,
+              tone: params.tone,
+              pack: aiPack,
+              reflowApplied: false,
+              preReflowCues: null,
+              reflowedCueIds: [],
+            },
+          },
+        };
+      });
+      setRecoveryError(null);
+      setIsGeneratingRecovery(false);
+    } catch {
+      if (requestId !== recoveryRequestIdRef.current) return;
+      setRecoveryError(
+        'Could not reach the AI recovery engine. Your timeline shift is active—check your connection and retry, or load the Zero-API Sample Pack.'
+      );
+      setIsGeneratingRecovery(false);
+    }
+  };
 
   const handleSelectRecoveryTone = (tone: RecoveryTone) => {
     setState((prev) => {
@@ -726,6 +885,11 @@ export default function App() {
   };
 
   const handleSimulateSampleCrisis = () => {
+    recoveryRequestIdRef.current += 1;
+    setIsGeneratingRecovery(false);
+    setRecoveryError(null);
+    setReflowFlashCueIds([]);
+
     setState((prev) => {
       const targetEvent =
         prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
@@ -761,39 +925,53 @@ export default function App() {
     delayMinutes: number;
   }) => {
     const safeDelay = Math.max(0, Math.round(params.delayMinutes));
-    setState((prev) => {
-      const targetEvent =
-        prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
-      if (!targetEvent) return prev;
-
-      const updatedEvent = applyDisruptionDelayToEvent(targetEvent, safeDelay);
-      const disruption = createActiveDisruption({
-        presetId: params.presetId,
-        title: params.title,
-        delayMinutes: safeDelay,
-        tone: prev.recoveryTone,
-        pack: null,
-      });
-
-      return {
-        ...prev,
-        events: prev.events.map((ev) => (ev.id === targetEvent.id ? updatedEvent : ev)),
-        activeDisruptionByEvent: {
-          ...prev.activeDisruptionByEvent,
-          [targetEvent.id]: disruption,
-        },
-      };
+    const updatedEvent = applyDisruptionDelayToEvent(activeEvent, safeDelay);
+    const disruption = createActiveDisruption({
+      presetId: params.presetId,
+      title: params.title,
+      delayMinutes: safeDelay,
+      tone: state.recoveryTone,
+      pack: null,
     });
 
+    setReflowFlashCueIds([]);
+    setState((prev) => ({
+      ...prev,
+      events: prev.events.map((ev) => (ev.id === activeEvent.id ? updatedEvent : ev)),
+      activeDisruptionByEvent: {
+        ...prev.activeDisruptionByEvent,
+        [activeEvent.id]: disruption,
+      },
+    }));
+
     setDrawerMode('disruption');
-    showStatusToast(
-      safeDelay > 0
-        ? `Disruption logged: ${params.title} (+${safeDelay}m shifted)`
-        : `Disruption alert logged: ${params.title}`
-    );
+    void requestAiRecoveryPack({
+      targetEvent: updatedEvent,
+      disruptionId: disruption.id,
+      disruptionTitle: disruption.title,
+      delayMinutes: disruption.delayMinutes,
+      tone: disruption.tone,
+    });
+  };
+
+  const handleRegeneratePlan = () => {
+    if (!activeDisruption) return;
+    setReflowFlashCueIds([]);
+    void requestAiRecoveryPack({
+      targetEvent: activeEvent,
+      disruptionId: activeDisruption.id,
+      disruptionTitle: activeDisruption.title,
+      delayMinutes: activeDisruption.delayMinutes,
+      tone: activeDisruption.tone,
+    });
   };
 
   const handleLoadSamplePackIntoActive = () => {
+    recoveryRequestIdRef.current += 1;
+    setIsGeneratingRecovery(false);
+    setRecoveryError(null);
+    setReflowFlashCueIds([]);
+
     setState((prev) => {
       const targetEvent =
         prev.events.find((ev) => ev.id === prev.activeEventId) ?? prev.events[0];
@@ -809,6 +987,9 @@ export default function App() {
           [targetEvent.id]: {
             ...existing,
             pack: samplePack,
+            reflowApplied: false,
+            preReflowCues: null,
+            reflowedCueIds: [],
           },
         },
       };
@@ -831,10 +1012,86 @@ export default function App() {
   };
 
   const handleApplyReflowClick = () => {
-    showStatusToast('Auto-Reflow activates in the next build step');
+    if (!activeDisruption?.pack || activeDisruption.reflowApplied) return;
+    const ops = activeDisruption.pack.scheduleFix.operations ?? [];
+    if (ops.length === 0) {
+      showStatusToast('No automatic cue adjustments to apply for this plan');
+      return;
+    }
+
+    const preReflowCues = activeEvent.cues.map((c) => ({ ...c }));
+    const result = applyScheduleFixOperations(activeEvent, ops);
+    if (result.appliedCount === 0) {
+      showStatusToast('All target cues are already up to date');
+      return;
+    }
+
+    const afterSummary = computeEventSummary(result.event);
+
+    setState((prev) => {
+      const existing = prev.activeDisruptionByEvent[activeEvent.id];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        events: prev.events.map((ev) => (ev.id === activeEvent.id ? result.event : ev)),
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [activeEvent.id]: {
+            ...existing,
+            reflowApplied: true,
+            preReflowCues,
+            reflowedCueIds: result.modifiedCueIds,
+          },
+        },
+      };
+    });
+
+    triggerReflowFlash(result.modifiedCueIds);
+    showStatusToast(
+      `Reflow applied · Ends ${afterSummary.projectedEndTime}`,
+      { undoAction: 'reflow', durationMs: 6500 }
+    );
+  };
+
+  const handleUndoReflow = () => {
+    if (!activeDisruption?.reflowApplied || !activeDisruption.preReflowCues) return;
+    const restoredCues = activeDisruption.preReflowCues.map((c) => ({ ...c }));
+
+    if (reflowFlashTimerRef.current !== null) {
+      window.clearTimeout(reflowFlashTimerRef.current);
+      reflowFlashTimerRef.current = null;
+    }
+    setReflowFlashCueIds([]);
+
+    setState((prev) => {
+      const existing = prev.activeDisruptionByEvent[activeEvent.id];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        events: prev.events.map((ev) =>
+          ev.id === activeEvent.id ? { ...ev, cues: restoredCues } : ev
+        ),
+        activeDisruptionByEvent: {
+          ...prev.activeDisruptionByEvent,
+          [activeEvent.id]: {
+            ...existing,
+            reflowApplied: false,
+            preReflowCues: null,
+            reflowedCueIds: [],
+          },
+        },
+      };
+    });
+
+    showStatusToast('Restored pre-reflow schedule');
   };
 
   const handleDismissCrisis = () => {
+    recoveryRequestIdRef.current += 1;
+    setIsGeneratingRecovery(false);
+    setRecoveryError(null);
+    setReflowFlashCueIds([]);
+
     setState((prev) => ({
       ...prev,
       activeDisruptionByEvent: {
@@ -882,213 +1139,379 @@ export default function App() {
     setDrawerMode('closed');
   };
 
+  // --- Prompt 7: Role Filter, Copy Crew Alert, Markdown Download, & Print ---
+
+  const handleSelectRoleFilter = (role: CrewRoleFilter) => {
+    setState((prev) => (prev.roleFilter === role ? prev : { ...prev, roleFilter: role }));
+  };
+
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fall through to execCommand fallback
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return Boolean(copied);
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyCrewAlert = async () => {
+    const alertText = buildCrewAlertMessage({
+      event: activeEvent,
+      computedCues,
+      summary,
+      drift,
+      onAirCue,
+      countdown,
+      isPaused: activeRuntime.isPaused,
+      showClockText,
+      demoMode: state.demoMode,
+      roleFilter: state.roleFilter,
+      activeDisruption,
+    });
+
+    const copied = await copyTextToClipboard(alertText);
+    if (copied) {
+      setCrewAlertModal({
+        isOpen: false,
+        message: alertText,
+        clipboardBlocked: false,
+      });
+      if (copiedAlertTimerRef.current !== null) {
+        window.clearTimeout(copiedAlertTimerRef.current);
+      }
+      setJustCopiedAlert(true);
+      copiedAlertTimerRef.current = window.setTimeout(() => {
+        setJustCopiedAlert(false);
+        copiedAlertTimerRef.current = null;
+      }, 2200);
+      showStatusToast('Crew Alert copied — ready for WhatsApp/Messenger', {
+        actionLabel: 'Preview',
+        actionType: 'preview-alert',
+        durationMs: 5500,
+      });
+    } else {
+      setCrewAlertModal({
+        isOpen: true,
+        message: alertText,
+        clipboardBlocked: true,
+      });
+    }
+  };
+
+  const handleDownloadMarkdown = () => {
+    const filename = buildRunSheetFilename(activeEvent.title);
+    const markdown = buildRunSheetMarkdown({
+      event: activeEvent,
+      computedCues,
+      summary,
+      drift,
+      roleFilter: state.roleFilter,
+      activeDisruption,
+    });
+
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    showStatusToast(`Downloaded ${filename}`);
+  };
+
+  const handlePrintRunSheet = () => {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#070A10] text-slate-100">
-      <TopBroadcastBar
-        events={state.events}
-        activeEvent={activeEvent}
-        showClockText={showClockText}
-        demoMode={state.demoMode}
-        drift={drift}
-        summary={summary}
-        isDisruptionConsoleOpen={isDisruptionConsoleOpen}
-        hasActiveDisruption={activeDisruption !== null}
-        onSelectEvent={handleSelectEvent}
-        onOpenEventSettings={() => setIsSettingsOpen(true)}
-        onToggleDemoMode={handleToggleDemoMode}
-        onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
-      />
-
-      <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
-        <div className="flex items-stretch gap-6">
-          {/* Main Live Desk & Timeline Canvas */}
-          <div className="min-w-0 flex-1 space-y-4">
-            {computedCues.length > 0 && (
-              <LiveStageDeck
-                onAirCue={onAirCue}
-                nextUpCue={nextUpCue}
-                countdown={countdown}
-                isPaused={activeRuntime.isPaused}
-                summary={summary}
-                onAdjustDuration={handleAdjustActiveDuration}
-                onFinishNow={handleFinishNow}
-                onTogglePause={handleTogglePause}
-                onSelectCue={handleSelectCue}
-                onResetEvent={handleResetEvent}
-              />
-            )}
-
-            <TimelineSummaryStrip
-              event={activeEvent}
-              summary={summary}
-              drawerMode={drawerMode}
-              hasActiveDisruption={activeDisruption !== null}
-              onAddCue={handleAddCue}
-              onOpenSmartImport={() => setIsSmartImportOpen(true)}
-              onOpenEditor={handleOpenEditor}
-              onOpenRecoveryPack={handleOpenRecoveryPack}
-            />
-
-            {computedCues.length === 0 ? (
-              <section
-                aria-label="Empty run-sheet timeline"
-                className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700/80 bg-[#0C111B] px-6 py-12 text-center"
-              >
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-cyan-500/35 bg-cyan-500/12 text-cyan-300">
-                  <ListPlus className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <h2 className="mt-4 text-base sm:text-lg font-bold text-slate-100">
-                  No cues in this run-sheet yet
-                </h2>
-                <p className="mt-1.5 max-w-md text-xs sm:text-sm text-slate-400">
-                  Start building your backstage schedule from{' '}
-                  <span className="tabular-clock font-semibold text-slate-200">
-                    {activeEvent.startTime}
-                  </span>{' '}
-                  with a venue hard stop at{' '}
-                  <span className="tabular-clock font-semibold text-amber-300">
-                    {activeEvent.hardStopTime}
-                  </span>
-                  .
-                </p>
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsSmartImportOpen(true)}
-                    className="inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-indigo-400/60 bg-indigo-500/15 px-4 py-2.5 text-sm font-bold text-indigo-200 transition-colors hover:border-indigo-300 hover:bg-indigo-500/25 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
-                  >
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    <span>Smart Import Schedule</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddCue}
-                    className="inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-cyan-400/70 bg-cyan-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-cyan-500 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
-                  >
-                    <Plus className="h-4.5 w-4.5" aria-hidden="true" />
-                    <span>Add First Cue</span>
-                  </button>
-                </div>
-              </section>
-            ) : (
-              <section aria-label="Run-sheet cue timeline" className="space-y-3">
-                {computedCues.map((cue, idx) => (
-                  <CueCard
-                    key={cue.id}
-                    cue={cue}
-                    totalCues={computedCues.length}
-                    isSelected={drawerMode === 'cue' && selectedCue?.id === cue.id}
-                    isDragging={dragIndex === idx}
-                    isDragOver={dragOverIndex === idx && dragIndex !== null && dragIndex !== idx}
-                    onSelect={handleSelectCue}
-                    onMove={handleMoveCueByDirection}
-                    onDragStart={(index) => setDragIndex(index)}
-                    onDragOver={(index) => setDragOverIndex(index)}
-                    onDrop={(toIndex) => {
-                      if (dragIndex !== null) {
-                        handleReorderCue(dragIndex, toIndex);
-                      }
-                      setDragIndex(null);
-                      setDragOverIndex(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragIndex(null);
-                      setDragOverIndex(null);
-                    }}
-                  />
-                ))}
-
-                {/* Subtle bottom-of-timeline + Add Cue button */}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={handleAddCue}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-800 bg-[#0B0F17]/70 px-4 py-2.5 text-xs font-semibold text-slate-400 transition-colors hover:border-cyan-500/50 hover:bg-[#0F1623] hover:text-cyan-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    <span>Add Cue to End of Run-Sheet</span>
-                  </button>
-                </div>
-              </section>
-            )}
-          </div>
-
-          {/* Collapsible Manual Cue Editor / 4-Part Crew Recovery Pack Panel & Mobile Sheet */}
-          <SidePanel
-            mode={drawerMode}
-            selectedCue={selectedCue}
-            totalCues={computedCues.length}
-            hardStopTime={activeEvent.hardStopTime}
-            activeDisruption={activeDisruption}
-            onClose={handleClosePanel}
-            onSelectTab={(tab) => setDrawerMode(tab)}
-            onSelectCueByOffset={handleSelectCueByOffset}
-            onUpdateCueFields={handleUpdateCueFields}
-            onSetCueStatus={handleSetCueStatus}
-            onDuplicateCue={handleDuplicateCue}
-            onDeleteCue={handleDeleteCue}
-            onMoveCue={handleMoveCueByDirection}
-            onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
-            onSimulateSampleCrisis={handleSimulateSampleCrisis}
-            onLoadSamplePackIntoActive={handleLoadSamplePackIntoActive}
-            onChangeActiveTone={handleSelectRecoveryTone}
-            onToggleChecklistItem={handleToggleChecklistItem}
-            onApplyReflowClick={handleApplyReflowClick}
-            onDismissCrisis={handleDismissCrisis}
-          />
-        </div>
-      </main>
-
-      {/* Live Disruption Console Modal */}
-      <DisruptionConsoleModal
-        isOpen={isDisruptionConsoleOpen}
-        activeEventTitle={activeEvent.title}
-        summary={summary}
-        recoveryTone={state.recoveryTone}
-        activeDisruption={activeDisruption}
-        onClose={() => setIsDisruptionConsoleOpen(false)}
-        onSelectTone={handleSelectRecoveryTone}
-        onSimulateSampleCrisis={handleSimulateSampleCrisis}
-        onTriggerDisruption={handleTriggerDisruption}
-        onOpenRecoveryDrawer={handleOpenRecoveryPack}
-      />
-
-      {/* Event & Venue Settings Modal */}
-      <EventSettingsModal
-        isOpen={isSettingsOpen}
-        event={activeEvent}
-        summary={summary}
-        totalEventsCount={state.events.length}
-        onClose={() => setIsSettingsOpen(false)}
-        onUpdateSettings={handleUpdateEventSettings}
-        onSetBaseline={handleSetBaseline}
-        onCreateBlankEvent={handleCreateBlankEvent}
-        onDeleteEvent={handleDeleteCurrentEvent}
-        onResetAllDemos={handleResetAllDemos}
-      />
-
-      {/* Smart Schedule Import Modal */}
-      <SmartImportModal
-        isOpen={isSmartImportOpen}
-        activeEventTitle={activeEvent.title}
-        onClose={() => setIsSmartImportOpen(false)}
-        onCreateNewEvent={handleImportCreateNewEvent}
-        onReplaceCurrentEvent={handleImportReplaceCurrentEvent}
-      />
-
-      {/* 5-Second Floating Undo Delete Toast */}
-      {undoDelete && (
-        <UndoToast
-          message={`Deleted "${undoDelete.deletedTitle}"`}
-          onUndo={handleUndoDelete}
-          onDismiss={clearUndoToast}
+    <>
+      <div className="min-h-screen bg-[#070A10] text-slate-100 print:hidden">
+        <TopBroadcastBar
+          events={state.events}
+          activeEvent={activeEvent}
+          showClockText={showClockText}
+          demoMode={state.demoMode}
+          drift={drift}
+          summary={summary}
+          isDisruptionConsoleOpen={isDisruptionConsoleOpen}
+          hasActiveDisruption={activeDisruption !== null}
+          onSelectEvent={handleSelectEvent}
+          onOpenEventSettings={() => setIsSettingsOpen(true)}
+          onToggleDemoMode={handleToggleDemoMode}
+          onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
         />
-      )}
 
-      {/* Confirmation Toast (e.g., Smart Import success) */}
-      {!undoDelete && statusToast && (
-        <UndoToast message={statusToast} tone="success" onDismiss={clearStatusToast} />
-      )}
-    </div>
+        <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
+          <div className="flex items-stretch gap-6">
+            {/* Main Live Desk & Timeline Canvas */}
+            <div className="min-w-0 flex-1 space-y-4">
+              {computedCues.length > 0 && (
+                <LiveStageDeck
+                  onAirCue={onAirCue}
+                  nextUpCue={nextUpCue}
+                  countdown={countdown}
+                  isPaused={activeRuntime.isPaused}
+                  summary={summary}
+                  roleFilter={state.roleFilter}
+                  onAdjustDuration={handleAdjustActiveDuration}
+                  onFinishNow={handleFinishNow}
+                  onTogglePause={handleTogglePause}
+                  onSelectCue={handleSelectCue}
+                  onResetEvent={handleResetEvent}
+                />
+              )}
+
+              <TimelineSummaryStrip
+                event={activeEvent}
+                summary={summary}
+                drawerMode={drawerMode}
+                roleFilter={state.roleFilter}
+                hasActiveDisruption={activeDisruption !== null}
+                onAddCue={handleAddCue}
+                onOpenSmartImport={() => setIsSmartImportOpen(true)}
+                onOpenEditor={handleOpenEditor}
+                onOpenRecoveryPack={handleOpenRecoveryPack}
+                onDownloadMarkdown={handleDownloadMarkdown}
+                onPrintRunSheet={handlePrintRunSheet}
+              />
+
+              {/* Sticky One-Tap Crew Role Filter Bar + Copy Crew Alert */}
+              <RoleFilterBar
+                roleFilter={state.roleFilter}
+                justCopiedAlert={justCopiedAlert}
+                onSelectRole={handleSelectRoleFilter}
+                onCopyCrewAlert={() => {
+                  void handleCopyCrewAlert();
+                }}
+              />
+
+              {computedCues.length === 0 ? (
+                <section
+                  aria-label="Empty run-sheet timeline"
+                  className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700/80 bg-[#0C111B] px-6 py-12 text-center"
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-cyan-500/35 bg-cyan-500/12 text-cyan-300">
+                    <ListPlus className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <h2 className="mt-4 text-base sm:text-lg font-bold text-slate-100">
+                    No cues in this run-sheet yet
+                  </h2>
+                  <p className="mt-1.5 max-w-md text-xs sm:text-sm text-slate-400">
+                    Start building your backstage schedule from{' '}
+                    <span className="tabular-clock font-semibold text-slate-200">
+                      {activeEvent.startTime}
+                    </span>{' '}
+                    with a venue hard stop at{' '}
+                    <span className="tabular-clock font-semibold text-amber-300">
+                      {activeEvent.hardStopTime}
+                    </span>
+                    .
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsSmartImportOpen(true)}
+                      className="inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-indigo-400/60 bg-indigo-500/15 px-4 py-2.5 text-sm font-bold text-indigo-200 transition-colors hover:border-indigo-300 hover:bg-indigo-500/25 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+                    >
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      <span>Smart Import Schedule</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddCue}
+                      className="inline-flex min-h-[46px] items-center gap-2 rounded-lg border border-cyan-400/70 bg-cyan-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-cyan-500 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                    >
+                      <Plus className="h-4.5 w-4.5" aria-hidden="true" />
+                      <span>Add First Cue</span>
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <section aria-label="Run-sheet cue timeline" className="space-y-3">
+                  {computedCues.map((cue, idx) => (
+                    <CueCard
+                      key={cue.id}
+                      cue={cue}
+                      totalCues={computedCues.length}
+                      roleFilter={state.roleFilter}
+                      isSelected={drawerMode === 'cue' && selectedCue?.id === cue.id}
+                      isReflowed={Boolean(
+                        activeDisruption?.reflowApplied &&
+                          activeDisruption.reflowedCueIds?.includes(cue.id)
+                      )}
+                      isReflowFlash={reflowFlashCueIds.includes(cue.id)}
+                      isDragging={dragIndex === idx}
+                      isDragOver={dragOverIndex === idx && dragIndex !== null && dragIndex !== idx}
+                      onSelect={handleSelectCue}
+                      onMove={handleMoveCueByDirection}
+                      onDragStart={(index) => setDragIndex(index)}
+                      onDragOver={(index) => setDragOverIndex(index)}
+                      onDrop={(toIndex) => {
+                        if (dragIndex !== null) {
+                          handleReorderCue(dragIndex, toIndex);
+                        }
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                    />
+                  ))}
+
+                  {/* Subtle bottom-of-timeline + Add Cue button */}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={handleAddCue}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-800 bg-[#0B0F17]/70 px-4 py-2.5 text-xs font-semibold text-slate-400 transition-colors hover:border-cyan-500/50 hover:bg-[#0F1623] hover:text-cyan-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>Add Cue to End of Run-Sheet</span>
+                    </button>
+                  </div>
+                </section>
+              )}
+            </div>
+
+            {/* Collapsible Manual Cue Editor / 4-Part Crew Recovery Pack Panel & Mobile Sheet */}
+            <SidePanel
+              mode={drawerMode}
+              selectedCue={selectedCue}
+              totalCues={computedCues.length}
+              hardStopTime={activeEvent.hardStopTime}
+              roleFilter={state.roleFilter}
+              activeDisruption={activeDisruption}
+              isGeneratingRecovery={isGeneratingRecovery}
+              recoveryError={recoveryError}
+              onClose={handleClosePanel}
+              onSelectTab={(tab) => setDrawerMode(tab)}
+              onSelectCueByOffset={handleSelectCueByOffset}
+              onUpdateCueFields={handleUpdateCueFields}
+              onSetCueStatus={handleSetCueStatus}
+              onDuplicateCue={handleDuplicateCue}
+              onDeleteCue={handleDeleteCue}
+              onMoveCue={handleMoveCueByDirection}
+              onOpenDisruptionConsole={() => setIsDisruptionConsoleOpen(true)}
+              onSimulateSampleCrisis={handleSimulateSampleCrisis}
+              onLoadSamplePackIntoActive={handleLoadSamplePackIntoActive}
+              onChangeActiveTone={handleSelectRecoveryTone}
+              onRegeneratePlan={handleRegeneratePlan}
+              onToggleChecklistItem={handleToggleChecklistItem}
+              onApplyReflowClick={handleApplyReflowClick}
+              onUndoReflow={handleUndoReflow}
+              onDismissCrisis={handleDismissCrisis}
+            />
+          </div>
+        </main>
+
+        {/* Live Disruption Console Modal */}
+        <DisruptionConsoleModal
+          isOpen={isDisruptionConsoleOpen}
+          activeEventTitle={activeEvent.title}
+          summary={summary}
+          recoveryTone={state.recoveryTone}
+          activeDisruption={activeDisruption}
+          onClose={() => setIsDisruptionConsoleOpen(false)}
+          onSelectTone={handleSelectRecoveryTone}
+          onSimulateSampleCrisis={handleSimulateSampleCrisis}
+          onTriggerDisruption={handleTriggerDisruption}
+          onOpenRecoveryDrawer={handleOpenRecoveryPack}
+        />
+
+        {/* Event & Venue Settings Modal */}
+        <EventSettingsModal
+          isOpen={isSettingsOpen}
+          event={activeEvent}
+          summary={summary}
+          totalEventsCount={state.events.length}
+          onClose={() => setIsSettingsOpen(false)}
+          onUpdateSettings={handleUpdateEventSettings}
+          onSetBaseline={handleSetBaseline}
+          onCreateBlankEvent={handleCreateBlankEvent}
+          onDeleteEvent={handleDeleteCurrentEvent}
+          onResetAllDemos={handleResetAllDemos}
+        />
+
+        {/* Smart Schedule Import Modal */}
+        <SmartImportModal
+          isOpen={isSmartImportOpen}
+          activeEventTitle={activeEvent.title}
+          onClose={() => setIsSmartImportOpen(false)}
+          onCreateNewEvent={handleImportCreateNewEvent}
+          onReplaceCurrentEvent={handleImportReplaceCurrentEvent}
+        />
+
+        {/* Crew Alert Preview & Clipboard Fallback Modal */}
+        <CrewAlertModal
+          isOpen={crewAlertModal.isOpen}
+          message={crewAlertModal.message}
+          clipboardBlocked={crewAlertModal.clipboardBlocked}
+          onClose={() => setCrewAlertModal((prev) => ({ ...prev, isOpen: false }))}
+          onCopyAgain={() => copyTextToClipboard(crewAlertModal.message)}
+        />
+
+        {/* 5-Second Floating Undo Delete Toast */}
+        {undoDelete && (
+          <UndoToast
+            message={`Deleted "${undoDelete.deletedTitle}"`}
+            onUndo={handleUndoDelete}
+            onDismiss={clearUndoToast}
+          />
+        )}
+
+        {/* Confirmation / Reflow Undo / Crew Alert Preview Toast */}
+        {!undoDelete && statusToast && (
+          <UndoToast
+            message={statusToast.message}
+            tone="success"
+            onUndo={statusToast.undoAction === 'reflow' ? handleUndoReflow : undefined}
+            actionLabel={statusToast.actionLabel}
+            onAction={
+              statusToast.actionType === 'preview-alert'
+                ? () => {
+                    clearStatusToast();
+                    setCrewAlertModal((prev) => ({ ...prev, isOpen: true }));
+                  }
+                : undefined
+            }
+            onDismiss={clearStatusToast}
+          />
+        )}
+      </div>
+
+      {/* Ink-Friendly, Role-Aware Print / Save PDF Run-Sheet */}
+      <PrintRunSheet
+        event={activeEvent}
+        computedCues={computedCues}
+        summary={summary}
+        drift={drift}
+        roleFilter={state.roleFilter}
+        activeDisruption={activeDisruption}
+      />
+    </>
   );
 }

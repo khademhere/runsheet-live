@@ -1,6 +1,7 @@
 import { SEED_EVENTS } from '../data/seedEvents';
 import {
   ActiveDisruption,
+  CrewRoleFilter,
   CueItem,
   CueStatus,
   DisruptionPresetId,
@@ -35,6 +36,7 @@ const VALID_PRESETS = new Set<DisruptionPresetId>([
   'power-cut',
   'custom',
 ]);
+const VALID_ROLE_FILTERS = new Set<CrewRoleFilter>(['all', 'mc', 'av', 'video']);
 const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
 
 const SEED_BASELINE_BY_ID: Record<string, number> = Object.fromEntries(
@@ -100,10 +102,39 @@ function isValidChecklistItem(value: unknown): value is RecoveryChecklistItem {
   );
 }
 
+function isValidScheduleFixOperation(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const op = value as Record<string, unknown>;
+  if (op.type === 'trim') {
+    return (
+      typeof op.cueId === 'string' &&
+      op.cueId.trim().length > 0 &&
+      typeof op.newDurationMinutes === 'number' &&
+      Number.isFinite(op.newDurationMinutes) &&
+      op.newDurationMinutes >= 1
+    );
+  }
+  if (op.type === 'cut') {
+    return typeof op.cueId === 'string' && op.cueId.trim().length > 0;
+  }
+  if (op.type === 'swap') {
+    return (
+      typeof op.cueIdA === 'string' &&
+      op.cueIdA.trim().length > 0 &&
+      typeof op.cueIdB === 'string' &&
+      op.cueIdB.trim().length > 0
+    );
+  }
+  return false;
+}
+
 function isValidRecoveryPack(value: unknown): value is RecoveryPack {
   if (!value || typeof value !== 'object') return false;
   const pack = value as Record<string, unknown>;
   const fix = pack.scheduleFix as Record<string, unknown> | undefined;
+  const hasValidOps =
+    fix?.operations === undefined ||
+    (Array.isArray(fix.operations) && fix.operations.every(isValidScheduleFixOperation));
   return (
     (pack.source === 'sample' || pack.source === 'ai') &&
     !!fix &&
@@ -111,6 +142,7 @@ function isValidRecoveryPack(value: unknown): value is RecoveryPack {
     typeof fix.summary === 'string' &&
     Array.isArray(fix.adjustments) &&
     fix.adjustments.every((a) => typeof a === 'string') &&
+    hasValidOps &&
     typeof fix.beforeEndTime === 'string' &&
     typeof fix.afterEndTime === 'string' &&
     typeof fix.hardStopTime === 'string' &&
@@ -125,10 +157,10 @@ function isValidRecoveryPack(value: unknown): value is RecoveryPack {
   );
 }
 
-function isValidActiveDisruption(value: unknown): value is ActiveDisruption {
-  if (!value || typeof value !== 'object') return false;
+function normalizeHydratedDisruption(value: unknown): ActiveDisruption | null {
+  if (!value || typeof value !== 'object') return null;
   const d = value as Record<string, unknown>;
-  return (
+  const validCore =
     typeof d.id === 'string' &&
     d.id.trim().length > 0 &&
     typeof d.presetId === 'string' &&
@@ -140,8 +172,44 @@ function isValidActiveDisruption(value: unknown): value is ActiveDisruption {
     typeof d.tone === 'string' &&
     VALID_TONES.has(d.tone as RecoveryTone) &&
     typeof d.triggeredAtIso === 'string' &&
-    (d.pack === null || isValidRecoveryPack(d.pack))
-  );
+    (d.pack === null || isValidRecoveryPack(d.pack));
+
+  if (!validCore) return null;
+
+  const normalizedPack: RecoveryPack | null =
+    d.pack === null
+      ? null
+      : {
+          ...(d.pack as RecoveryPack),
+          scheduleFix: {
+            ...(d.pack as RecoveryPack).scheduleFix,
+            operations: Array.isArray((d.pack as RecoveryPack).scheduleFix.operations)
+              ? (d.pack as RecoveryPack).scheduleFix.operations
+              : [],
+          },
+        };
+
+  const preReflowCues =
+    Array.isArray(d.preReflowCues) && d.preReflowCues.every(isValidCue)
+      ? (d.preReflowCues as CueItem[])
+      : null;
+
+  const reflowedCueIds = Array.isArray(d.reflowedCueIds)
+    ? d.reflowedCueIds.filter((id): id is string => typeof id === 'string')
+    : [];
+
+  return {
+    id: d.id as string,
+    presetId: d.presetId as DisruptionPresetId,
+    title: d.title as string,
+    delayMinutes: d.delayMinutes as number,
+    tone: d.tone as RecoveryTone,
+    triggeredAtIso: d.triggeredAtIso as string,
+    pack: normalizedPack,
+    reflowApplied: Boolean(d.reflowApplied && preReflowCues),
+    preReflowCues,
+    reflowedCueIds,
+  };
 }
 
 export function createDefaultState(nowMs: number = Date.now()): PersistedRunSheetState {
@@ -168,6 +236,7 @@ export function createDefaultState(nowMs: number = Date.now()): PersistedRunShee
     activeEventId: clonedEvents[0].id,
     demoMode: true,
     recoveryTone: DEFAULT_RECOVERY_TONE,
+    roleFilter: 'all',
     selectedCueIdByEvent,
     liveRuntimeByEvent,
     activeDisruptionByEvent,
@@ -225,6 +294,12 @@ export function parsePersistedState(
         ? (parsed.recoveryTone as RecoveryTone)
         : DEFAULT_RECOVERY_TONE;
 
+    const roleFilter: CrewRoleFilter =
+      typeof parsed.roleFilter === 'string' &&
+      VALID_ROLE_FILTERS.has(parsed.roleFilter as CrewRoleFilter)
+        ? (parsed.roleFilter as CrewRoleFilter)
+        : 'all';
+
     const rawSelections =
       parsed.selectedCueIdByEvent && typeof parsed.selectedCueIdByEvent === 'object'
         ? parsed.selectedCueIdByEvent
@@ -261,9 +336,7 @@ export function parsePersistedState(
       }
 
       const candidateDisruption = rawDisruptions[ev.id];
-      activeDisruptionByEvent[ev.id] = isValidActiveDisruption(candidateDisruption)
-        ? candidateDisruption
-        : null;
+      activeDisruptionByEvent[ev.id] = normalizeHydratedDisruption(candidateDisruption);
     }
 
     return {
@@ -271,6 +344,7 @@ export function parsePersistedState(
       activeEventId,
       demoMode,
       recoveryTone,
+      roleFilter,
       selectedCueIdByEvent,
       liveRuntimeByEvent,
       activeDisruptionByEvent,

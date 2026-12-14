@@ -1,16 +1,17 @@
 import {
   ActiveDisruption,
+  CueItem,
   DisruptionPresetId,
   RecoveryChecklistItem,
   RecoveryPack,
   RecoveryTone,
   RunSheetEvent,
+  ScheduleFixOperation,
 } from '../types/runsheet';
 import { syncNextUpStatuses } from './liveEngine';
 import {
   computeEventSchedule,
   computeEventSummary,
-  formatMinutesToHHMM,
   getEffectiveHardStopMinutes,
   parseTimeToMinutes,
 } from './schedule';
@@ -118,6 +119,97 @@ export function applyDisruptionDelayToEvent(
   };
 }
 
+export interface ReflowExecutionResult {
+  event: RunSheetEvent;
+  modifiedCueIds: string[];
+  appliedCount: number;
+  reclaimedMinutes: number;
+}
+
+/**
+ * Atomically executes structured schedule fix operations (trim, cut, swap) against an event.
+ * Strict guardrails:
+ * - NEVER modifies any cue with status 'DONE'.
+ * - NEVER cuts or swaps the currently 'ON AIR' cue.
+ * - Clamps trimmed durations to a safe minimum of 1 minute.
+ * - Re-syncs NEXT UP status after reordering/cutting.
+ */
+export function applyScheduleFixOperations(
+  event: RunSheetEvent,
+  operations: ScheduleFixOperation[]
+): ReflowExecutionResult {
+  const beforeSummary = computeEventSummary(event);
+  const cues: CueItem[] = event.cues.map((cue) => ({ ...cue }));
+  const modifiedCueIds = new Set<string>();
+  let appliedCount = 0;
+
+  for (const op of operations) {
+    if (op.type === 'trim') {
+      const target = cues.find((c) => c.id === op.cueId);
+      if (!target || target.status === 'DONE' || target.status === 'CUT') {
+        continue;
+      }
+      const nextDuration = Math.max(1, Math.min(480, Math.round(op.newDurationMinutes)));
+      if (nextDuration !== target.durationMinutes) {
+        target.durationMinutes = nextDuration;
+        modifiedCueIds.add(target.id);
+        appliedCount += 1;
+      }
+    } else if (op.type === 'cut') {
+      const target = cues.find((c) => c.id === op.cueId);
+      if (
+        !target ||
+        target.status === 'DONE' ||
+        target.status === 'ON AIR' ||
+        target.status === 'CUT'
+      ) {
+        continue;
+      }
+      target.status = 'CUT';
+      modifiedCueIds.add(target.id);
+      appliedCount += 1;
+    } else if (op.type === 'swap') {
+      const idxA = cues.findIndex((c) => c.id === op.cueIdA);
+      const idxB = cues.findIndex((c) => c.id === op.cueIdB);
+      if (idxA === -1 || idxB === -1 || idxA === idxB) {
+        continue;
+      }
+      const cueA = cues[idxA];
+      const cueB = cues[idxB];
+      if (
+        cueA.status === 'DONE' ||
+        cueB.status === 'DONE' ||
+        cueA.status === 'ON AIR' ||
+        cueB.status === 'ON AIR'
+      ) {
+        continue;
+      }
+      cues[idxA] = cueB;
+      cues[idxB] = cueA;
+      modifiedCueIds.add(cueA.id);
+      modifiedCueIds.add(cueB.id);
+      appliedCount += 1;
+    }
+  }
+
+  const nextEvent: RunSheetEvent = {
+    ...event,
+    cues: syncNextUpStatuses(cues),
+  };
+  const afterSummary = computeEventSummary(nextEvent);
+  const reclaimedMinutes = Math.max(
+    0,
+    beforeSummary.totalDurationMinutes - afterSummary.totalDurationMinutes
+  );
+
+  return {
+    event: nextEvent,
+    modifiedCueIds: Array.from(modifiedCueIds),
+    appliedCount,
+    reclaimedMinutes,
+  };
+}
+
 function getSampleMcScript(tone: RecoveryTone): {
   title: string;
   durationLabel: string;
@@ -184,61 +276,179 @@ Huge shoutout to our club volunteers, sound desk, ar backstage team — ora lite
   }
 }
 
+function buildSampleOperationsForEvent(event: RunSheetEvent): {
+  operations: ScheduleFixOperation[];
+  adjustments: string[];
+  swappedPerformanceTitle: string | null;
+} {
+  const byId = new Map(event.cues.map((c) => [c.id, c]));
+  const diu02 = byId.get('diu-02');
+  const diu03 = byId.get('diu-03');
+  const diu04 = byId.get('diu-04');
+  const diu07 = byId.get('diu-07');
+  const diu09 = byId.get('diu-09');
+  const diu10 = byId.get('diu-10');
+
+  const canUseDiuPreset =
+    diu02 &&
+    diu02.status !== 'DONE' &&
+    diu02.status !== 'CUT' &&
+    diu03 &&
+    diu03.status !== 'DONE' &&
+    diu03.status !== 'ON AIR' &&
+    diu04 &&
+    diu04.status !== 'DONE' &&
+    diu04.status !== 'ON AIR' &&
+    diu07 &&
+    diu07.status !== 'DONE' &&
+    diu07.status !== 'CUT' &&
+    diu09 &&
+    diu09.status !== 'DONE' &&
+    diu09.status !== 'CUT' &&
+    diu10 &&
+    diu10.status !== 'DONE' &&
+    diu10.status !== 'CUT';
+
+  if (canUseDiuPreset) {
+    const operations: ScheduleFixOperation[] = [];
+    const adjustments: string[] = [];
+
+    if (diu02.durationMinutes > 5) {
+      const nextDur = Math.max(1, diu02.durationMinutes - 5);
+      operations.push({
+        type: 'trim',
+        cueId: diu02.id,
+        newDurationMinutes: nextDur,
+        description: `Trim ${diu02.title} by 5m (${diu02.durationMinutes}m → ${nextDur}m) to release the stage early`,
+      });
+      adjustments.push(
+        `Trim ${diu02.title} by 5m (${diu02.durationMinutes}m → ${nextDur}m) to release the stage early`
+      );
+    }
+
+    const idx03 = event.cues.findIndex((c) => c.id === diu03.id);
+    const idx04 = event.cues.findIndex((c) => c.id === diu04.id);
+    if (idx03 !== -1 && idx04 !== -1 && idx03 < idx04) {
+      operations.push({
+        type: 'swap',
+        cueIdA: diu04.id,
+        cueIdB: diu03.id,
+        description: `Swap ${diu04.title} ahead of ${diu03.title}`,
+      });
+      adjustments.push(`Swap ${diu04.title} ahead of ${diu03.title}`);
+    }
+
+    const trimSpecs: { cue: CueItem; cutBy: number; reason: string }[] = [
+      { cue: diu07, cutBy: 10, reason: 'tight changeover' },
+      { cue: diu09, cutBy: 10, reason: 'rapid backstage lineup' },
+      { cue: diu10, cutBy: 5, reason: 'fast auditorium clear-out' },
+    ];
+
+    for (const spec of trimSpecs) {
+      if (spec.cue.durationMinutes > 1) {
+        const nextDur = Math.max(1, spec.cue.durationMinutes - spec.cutBy);
+        const saved = spec.cue.durationMinutes - nextDur;
+        if (saved > 0) {
+          operations.push({
+            type: 'trim',
+            cueId: spec.cue.id,
+            newDurationMinutes: nextDur,
+            description: `Trim ${spec.cue.title} by ${saved}m (${spec.cue.durationMinutes}m → ${nextDur}m, ${spec.reason})`,
+          });
+          adjustments.push(
+            `Trim ${spec.cue.title} by ${saved}m (${spec.cue.durationMinutes}m → ${nextDur}m, ${spec.reason})`
+          );
+        }
+      }
+    }
+
+    return {
+      operations,
+      adjustments,
+      swappedPerformanceTitle: diu04.title,
+    };
+  }
+
+  // Generic dynamic executable operations for any other campus event or imported run-sheet
+  const operations: ScheduleFixOperation[] = [];
+  const adjustments: string[] = [];
+
+  const upcomingCues = event.cues.filter(
+    (c) => c.status === 'NEXT UP' || c.status === 'UPCOMING'
+  );
+  let swappedPerformanceTitle: string | null = null;
+
+  if (upcomingCues.length >= 2) {
+    const delayedSlot = upcomingCues[0];
+    const readySlot = upcomingCues[1];
+    operations.push({
+      type: 'swap',
+      cueIdA: readySlot.id,
+      cueIdB: delayedSlot.id,
+      description: `Swap "${readySlot.title}" ahead of "${delayedSlot.title}"`,
+    });
+    adjustments.push(`Swap "${readySlot.title}" ahead of "${delayedSlot.title}"`);
+    swappedPerformanceTitle = readySlot.title;
+  }
+
+  // Reclaim up to 30 minutes across remaining non-DONE, non-CUT cues while keeping min 5m where possible
+  const trimCandidates = event.cues.filter(
+    (c) => c.status !== 'DONE' && c.status !== 'CUT' && c.durationMinutes > 5
+  );
+  let remainingToSave = 30;
+  for (const cue of trimCandidates) {
+    if (remainingToSave <= 0) break;
+    const maxSafeCut = Math.min(10, cue.durationMinutes - 5);
+    const cutBy = Math.min(remainingToSave, maxSafeCut);
+    if (cutBy > 0) {
+      const nextDur = cue.durationMinutes - cutBy;
+      operations.push({
+        type: 'trim',
+        cueId: cue.id,
+        newDurationMinutes: nextDur,
+        description: `Trim "${cue.title}" by ${cutBy}m (${cue.durationMinutes}m → ${nextDur}m)`,
+      });
+      adjustments.push(`Trim "${cue.title}" by ${cutBy}m (${cue.durationMinutes}m → ${nextDur}m)`);
+      remainingToSave -= cutBy;
+    }
+  }
+
+  return {
+    operations,
+    adjustments,
+    swappedPerformanceTitle,
+  };
+}
+
 /**
  * Builds the zero-API preloaded 4-Part Crew Recovery Pack for the
- * "Chief Guest +30m Late" sample crisis, dynamically anchoring its Before -> After
- * end times to the currently active event.
+ * "Chief Guest +30m Late" sample crisis, with real executable ScheduleFixOperations
+ * dynamically matched to the currently active event's cue IDs.
  */
 export function buildSampleChiefGuestRecoveryPack(
   event: RunSheetEvent,
   tone: RecoveryTone,
   existingChecklist?: RecoveryChecklistItem[]
 ): RecoveryPack {
-  const computed = computeEventSchedule(event);
-  const summary = computeEventSummary(event, computed);
+  const beforeComputed = computeEventSchedule(event);
+  const beforeSummary = computeEventSummary(event, beforeComputed);
 
-  const beforeEndTime = summary.projectedEndTime;
-  const startMinutes = parseTimeToMinutes(event.startTime);
+  const { operations, adjustments, swappedPerformanceTitle } =
+    buildSampleOperationsForEvent(event);
+
+  const simulated = applyScheduleFixOperations(event, operations);
+  const afterSummary = computeEventSummary(simulated.event);
+
+  const beforeEndTime = beforeSummary.projectedEndTime;
+  const afterEndTime = afterSummary.projectedEndTime;
   const hardStopMinutes = getEffectiveHardStopMinutes(event.startTime, event.hardStopTime);
-  const projectedEndMinutes = startMinutes + summary.totalDurationMinutes;
-
-  // Fixed 30m recovery pull-back matching the exact 5m + 10m + 15m trims listed below
-  const targetRecoveryMinutes = 30;
-  const afterEndMinutes = Math.max(
-    startMinutes + 15,
-    projectedEndMinutes - targetRecoveryMinutes
-  );
-  const afterEndTime = formatMinutesToHHMM(afterEndMinutes);
+  const afterEndMinutes =
+    parseTimeToMinutes(event.startTime) + afterSummary.totalDurationMinutes;
   const recoversInsideHardStop = afterEndMinutes <= hardStopMinutes;
 
   const isDiuCultural =
     event.id === 'diu-cultural-night' ||
     event.cues.some((c) => /folk dance/i.test(c.title));
-
-  const nextPerformanceCue =
-    event.cues.find(
-      (c) =>
-        c.status !== 'DONE' &&
-        c.status !== 'CUT' &&
-        c.status !== 'ON AIR' &&
-        !/chief guest|speech/i.test(c.title)
-    ) ?? null;
-
-  const adjustments = isDiuCultural
-    ? [
-        'Trim Opening Welcome & National Anthem by 5m to release the stage early',
-        'Swap Classical Folk Dance Ensemble ahead of Chief Guest Speech',
-        'Trim Intermission & Sponsor Shoutout by 10m (15m → 5m tight changeover)',
-        'Trim Vote of Thanks & Group Photo by 15m via rapid backstage lineup',
-      ]
-    : [
-        'Trim active segment by 5m and release stage immediately on cue',
-        nextPerformanceCue
-          ? `Pull "${nextPerformanceCue.title}" forward ahead of the delayed VIP slot`
-          : 'Swap the next ready stage performance ahead of the delayed guest slot',
-        'Compress mid-show transition / break buffer by 10m',
-        'Trim closing remarks and group photo staging by 15m',
-      ];
 
   const scriptData = getSampleMcScript(tone);
 
@@ -250,11 +460,9 @@ export function buildSampleChiefGuestRecoveryPack(
     },
     {
       id: 'chk-wings-standby',
-      text: isDiuCultural
-        ? 'Move Classical Folk Dance Ensemble to stage-left wings on 2-minute standby'
-        : nextPerformanceCue
-          ? `Move "${nextPerformanceCue.title}" crew to stage-left wings on 2-minute standby`
-          : 'Stage next ready act in stage-left wings on 2-minute standby',
+      text: swappedPerformanceTitle
+        ? `Move "${swappedPerformanceTitle}" crew to stage-left wings on 2-minute standby`
+        : 'Stage next ready act in stage-left wings on 2-minute standby',
       done: false,
     },
     {
@@ -264,22 +472,31 @@ export function buildSampleChiefGuestRecoveryPack(
     },
   ];
 
-  // Preserve checked state when switching tones on an active sample pack
   const mergedChecklist = defaultChecklist.map((item) => {
     const prev = existingChecklist?.find((e) => e.id === item.id);
     return prev ? { ...item, done: prev.done } : item;
   });
 
+  const reclaimed = simulated.reclaimedMinutes;
+
   return {
     source: 'sample',
     scheduleFix: {
       summary: recoversInsideHardStop
-        ? `Reclaims ${targetRecoveryMinutes}m across trims & stage swap to finish back inside the ${summary.hardStopTime} hard stop.`
-        : `Reclaims ${targetRecoveryMinutes}m across trims & stage swap to minimize overrun against ${summary.hardStopTime}.`,
-      adjustments,
+        ? reclaimed > 0
+          ? `Reclaims ${reclaimed}m across trims & stage swap to finish back inside the ${beforeSummary.hardStopTime} hard stop.`
+          : `Reorders stage lineup while keeping projected finish inside the ${beforeSummary.hardStopTime} hard stop.`
+        : reclaimed > 0
+          ? `Reclaims ${reclaimed}m across trims & stage swap to minimize overrun against ${beforeSummary.hardStopTime}.`
+          : `Reorders stage lineup to keep momentum while managing overrun against ${beforeSummary.hardStopTime}.`,
+      adjustments:
+        adjustments.length > 0
+          ? adjustments
+          : ['No remaining adjustable cues found — review event timeline manually.'],
+      operations,
       beforeEndTime,
       afterEndTime,
-      hardStopTime: summary.hardStopTime,
+      hardStopTime: beforeSummary.hardStopTime,
       recoversInsideHardStop,
     },
     mcScriptTitle: scriptData.title,
@@ -294,6 +511,228 @@ export function buildSampleChiefGuestRecoveryPack(
       'Quick 15-second vertical student hype reaction clip in aisle for club Instagram Reels',
     ],
     backstageChecklist: mergedChecklist,
+  };
+}
+
+interface RawAiOperation {
+  type?: unknown;
+  cueId?: unknown;
+  cueIdB?: unknown;
+  newDurationMinutes?: unknown;
+  description?: unknown;
+}
+
+interface RawAiRecoveryPayload {
+  scheduleFix?: {
+    summary?: unknown;
+    adjustments?: unknown;
+    operations?: unknown;
+  };
+  mcScriptTitle?: unknown;
+  mcScriptDurationLabel?: unknown;
+  mcScript?: unknown;
+  videographerShots?: unknown;
+  backstageChecklist?: unknown;
+}
+
+function describeOperation(op: ScheduleFixOperation, cueMap: Map<string, CueItem>): string {
+  if (op.description && op.description.trim().length > 0) {
+    return op.description.trim();
+  }
+  if (op.type === 'trim') {
+    const cue = cueMap.get(op.cueId);
+    const title = cue?.title || op.cueId;
+    return cue
+      ? `Trim "${title}" (${cue.durationMinutes}m → ${op.newDurationMinutes}m)`
+      : `Trim "${title}" to ${op.newDurationMinutes}m`;
+  }
+  if (op.type === 'cut') {
+    const cue = cueMap.get(op.cueId);
+    return `Cut "${cue?.title || op.cueId}" to protect venue hard stop`;
+  }
+  const cueA = cueMap.get(op.cueIdA);
+  const cueB = cueMap.get(op.cueIdB);
+  return `Swap "${cueA?.title || op.cueIdA}" with "${cueB?.title || op.cueIdB}"`;
+}
+
+/**
+ * Validates and normalizes structured JSON from /api/recovery-pack against the live event,
+ * discarding any operation targeting DONE cues or invalid IDs, and computing exact Before -> After
+ * end times locally using applyScheduleFixOperations.
+ */
+export function normalizeAiRecoveryPack(
+  raw: unknown,
+  event: RunSheetEvent
+): RecoveryPack {
+  const payload = (raw && typeof raw === 'object' ? raw : {}) as RawAiRecoveryPayload;
+  const cueMap = new Map(event.cues.map((c) => [c.id, c]));
+
+  const rawOps = Array.isArray(payload.scheduleFix?.operations)
+    ? (payload.scheduleFix?.operations as RawAiOperation[])
+    : [];
+
+  const validOperations: ScheduleFixOperation[] = [];
+  for (const item of rawOps) {
+    if (!item || typeof item !== 'object') continue;
+    const type = typeof item.type === 'string' ? item.type.toLowerCase().trim() : '';
+    const desc =
+      typeof item.description === 'string' && item.description.trim().length > 0
+        ? item.description.trim()
+        : undefined;
+
+    if (type === 'trim') {
+      const cueId = typeof item.cueId === 'string' ? item.cueId.trim() : '';
+      const cue = cueMap.get(cueId);
+      const rawDur = Number(item.newDurationMinutes);
+      if (
+        !cue ||
+        cue.status === 'DONE' ||
+        cue.status === 'CUT' ||
+        !Number.isFinite(rawDur)
+      ) {
+        continue;
+      }
+      const nextDuration = Math.max(1, Math.min(480, Math.round(rawDur)));
+      if (nextDuration !== cue.durationMinutes) {
+        validOperations.push({
+          type: 'trim',
+          cueId,
+          newDurationMinutes: nextDuration,
+          description: desc,
+        });
+      }
+    } else if (type === 'cut') {
+      const cueId = typeof item.cueId === 'string' ? item.cueId.trim() : '';
+      const cue = cueMap.get(cueId);
+      if (!cue || cue.status === 'DONE' || cue.status === 'ON AIR' || cue.status === 'CUT') {
+        continue;
+      }
+      validOperations.push({
+        type: 'cut',
+        cueId,
+        description: desc,
+      });
+    } else if (type === 'swap') {
+      const cueIdA = typeof item.cueId === 'string' ? item.cueId.trim() : '';
+      const cueIdB = typeof item.cueIdB === 'string' ? item.cueIdB.trim() : '';
+      const cueA = cueMap.get(cueIdA);
+      const cueB = cueMap.get(cueIdB);
+      if (
+        !cueA ||
+        !cueB ||
+        cueIdA === cueIdB ||
+        cueA.status === 'DONE' ||
+        cueB.status === 'DONE' ||
+        cueA.status === 'ON AIR' ||
+        cueB.status === 'ON AIR'
+      ) {
+        continue;
+      }
+      validOperations.push({
+        type: 'swap',
+        cueIdA,
+        cueIdB,
+        description: desc,
+      });
+    }
+  }
+
+  const beforeSummary = computeEventSummary(event);
+  const simulated = applyScheduleFixOperations(event, validOperations);
+  const afterSummary = computeEventSummary(simulated.event);
+
+  const hardStopMinutes = getEffectiveHardStopMinutes(event.startTime, event.hardStopTime);
+  const afterEndMinutes =
+    parseTimeToMinutes(event.startTime) + afterSummary.totalDurationMinutes;
+  const recoversInsideHardStop = afterEndMinutes <= hardStopMinutes;
+
+  const rawAdjustments = Array.isArray(payload.scheduleFix?.adjustments)
+    ? payload.scheduleFix!.adjustments
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.trim())
+    : [];
+
+  const adjustments =
+    rawAdjustments.length > 0
+      ? rawAdjustments
+      : validOperations.length > 0
+        ? validOperations.map((op) => describeOperation(op, cueMap))
+        : ['Hold current cue timing and coordinate transitions tightly backstage.'];
+
+  const rawSummary =
+    typeof payload.scheduleFix?.summary === 'string' && payload.scheduleFix.summary.trim().length > 0
+      ? payload.scheduleFix.summary.trim()
+      : recoversInsideHardStop
+        ? `Reclaims ${simulated.reclaimedMinutes}m to bring the show back inside the ${beforeSummary.hardStopTime} hard stop.`
+        : `Reclaims ${simulated.reclaimedMinutes}m to reduce overrun against the ${beforeSummary.hardStopTime} cutoff.`;
+
+  const mcScriptTitle =
+    typeof payload.mcScriptTitle === 'string' && payload.mcScriptTitle.trim().length > 0
+      ? payload.mcScriptTitle.trim()
+      : 'Live Stage Holding Bridge';
+
+  const mcScriptDurationLabel =
+    typeof payload.mcScriptDurationLabel === 'string' &&
+    payload.mcScriptDurationLabel.trim().length > 0
+      ? payload.mcScriptDurationLabel.trim()
+      : '1–2 min stage hold';
+
+  const mcScript =
+    typeof payload.mcScript === 'string' && payload.mcScript.trim().length > 0
+      ? payload.mcScript.trim()
+      : 'Keep audience energy warm and announce a brief stage transition while the crew resets backstage.';
+
+  const videographerShots = Array.isArray(payload.videographerShots)
+    ? payload.videographerShots
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.trim())
+        .slice(0, 4)
+    : [];
+
+  const checklistRaw = Array.isArray(payload.backstageChecklist)
+    ? payload.backstageChecklist
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.trim())
+        .slice(0, 5)
+    : [];
+
+  const backstageChecklist: RecoveryChecklistItem[] = (
+    checklistRaw.length > 0
+      ? checklistRaw
+      : [
+          'Confirm updated cue order with stage manager and sound desk',
+          'Brief next performers in stage-left wings on revised start time',
+          'Check wireless mics and stage props before curtain cue',
+        ]
+  ).map((text, idx) => ({
+    id: `ai-chk-${idx + 1}`,
+    text,
+    done: false,
+  }));
+
+  return {
+    source: 'ai',
+    scheduleFix: {
+      summary: rawSummary,
+      adjustments,
+      operations: validOperations,
+      beforeEndTime: beforeSummary.projectedEndTime,
+      afterEndTime: afterSummary.projectedEndTime,
+      hardStopTime: beforeSummary.hardStopTime,
+      recoversInsideHardStop,
+    },
+    mcScriptTitle,
+    mcScriptDurationLabel,
+    mcScript,
+    videographerShots:
+      videographerShots.length > 0
+        ? videographerShots
+        : [
+            'Wide auditorium crowd reaction shot while MC holds the room',
+            'Backstage crew reset and performer warm-up B-roll',
+            'Tight stage detail inserts of lectern, lighting rig, and FOH desk',
+          ],
+    backstageChecklist,
   };
 }
 
@@ -313,6 +752,9 @@ export function createActiveDisruption(params: {
     tone: params.tone,
     triggeredAtIso: params.nowIso ?? new Date().toISOString(),
     pack: params.pack,
+    reflowApplied: false,
+    preReflowCues: null,
+    reflowedCueIds: [],
   };
 }
 
@@ -322,11 +764,15 @@ export function switchDisruptionTone(
   nextTone: RecoveryTone
 ): ActiveDisruption {
   if (disruption.pack?.source === 'sample') {
+    const baseEventForSample: RunSheetEvent =
+      disruption.reflowApplied && disruption.preReflowCues && disruption.preReflowCues.length > 0
+        ? { ...event, cues: disruption.preReflowCues }
+        : event;
     return {
       ...disruption,
       tone: nextTone,
       pack: buildSampleChiefGuestRecoveryPack(
-        event,
+        baseEventForSample,
         nextTone,
         disruption.pack.backstageChecklist
       ),

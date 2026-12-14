@@ -10,8 +10,15 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Video,
 } from 'lucide-react';
-import { ComputedCue, CountdownDisplay, EventTimingSummary } from '../types/runsheet';
+import {
+  ComputedCue,
+  CountdownDisplay,
+  CrewRoleFilter,
+  EventTimingSummary,
+} from '../types/runsheet';
+import { getCueNoteForRole, getRoleOption } from '../utils/crewTools';
 import { StatusBadge } from './StatusBadge';
 
 interface LiveStageDeckProps {
@@ -20,6 +27,7 @@ interface LiveStageDeckProps {
   countdown: CountdownDisplay | null;
   isPaused: boolean;
   summary: EventTimingSummary;
+  roleFilter: CrewRoleFilter;
   onAdjustDuration: (deltaMinutes: number) => void;
   onFinishNow: () => void;
   onTogglePause: () => void;
@@ -27,12 +35,34 @@ interface LiveStageDeckProps {
   onResetEvent: () => void;
 }
 
+const SPOTLIGHT_STYLES: Record<
+  Exclude<CrewRoleFilter, 'all'>,
+  { box: string; label: string; icon: string }
+> = {
+  mc: {
+    box: 'border-cyan-400/40 bg-cyan-950/30',
+    label: 'text-cyan-300',
+    icon: 'text-cyan-300',
+  },
+  av: {
+    box: 'border-amber-400/40 bg-amber-950/30',
+    label: 'text-amber-300',
+    icon: 'text-amber-300',
+  },
+  video: {
+    box: 'border-violet-400/45 bg-violet-950/30',
+    label: 'text-violet-300',
+    icon: 'text-violet-300',
+  },
+};
+
 export function LiveStageDeck({
   onAirCue,
   nextUpCue,
   countdown,
   isPaused,
   summary,
+  roleFilter,
   onAdjustDuration,
   onFinishNow,
   onTogglePause,
@@ -188,6 +218,40 @@ export function LiveStageDeck({
           </div>
         </div>
 
+        {/* Role-Spotlighted Live Cue inside ON AIR Banner */}
+        {roleFilter !== 'all' && (
+          <div
+            data-testid={`on-air-role-spotlight-${roleFilter}`}
+            className={`mt-3.5 rounded-lg border px-3.5 py-2.5 ${SPOTLIGHT_STYLES[roleFilter].box}`}
+          >
+            <div className="flex items-center gap-1.5">
+              {roleFilter === 'mc' && (
+                <Mic className={`h-3.5 w-3.5 shrink-0 ${SPOTLIGHT_STYLES[roleFilter].icon}`} aria-hidden="true" />
+              )}
+              {roleFilter === 'av' && (
+                <SlidersHorizontal
+                  className={`h-3.5 w-3.5 shrink-0 ${SPOTLIGHT_STYLES[roleFilter].icon}`}
+                  aria-hidden="true"
+                />
+              )}
+              {roleFilter === 'video' && (
+                <Video
+                  className={`h-3.5 w-3.5 shrink-0 ${SPOTLIGHT_STYLES[roleFilter].icon}`}
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider ${SPOTLIGHT_STYLES[roleFilter].label}`}
+              >
+                {getRoleOption(roleFilter).noteLabel} · On Air
+              </span>
+            </div>
+            <p className="mt-1 text-sm sm:text-[15px] font-medium leading-relaxed text-slate-50">
+              {getCueNoteForRole(onAirCue, roleFilter) || getRoleOption(roleFilter).emptyNoteText}
+            </p>
+          </div>
+        )}
+
         {/* Bottom: Thumb-Friendly Live Stage Control Buttons */}
         <div className="mt-4 grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-2.5">
           <button
@@ -252,24 +316,61 @@ export function LiveStageDeck({
                 </div>
               )}
 
-              <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3 text-xs">
-                <div className="flex items-start gap-2">
-                  <SlidersHorizontal
-                    className="mt-0.5 h-3.5 w-3.5 text-amber-400/90 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <p className="text-slate-300 line-clamp-2 leading-relaxed">
-                    {nextUpCue.stageAvNote}
+              {roleFilter !== 'all' ? (
+                <div
+                  data-testid={`next-up-role-spotlight-${roleFilter}`}
+                  className={`mt-3 rounded-lg border px-3 py-2.5 ${SPOTLIGHT_STYLES[roleFilter].box}`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    {roleFilter === 'mc' && (
+                      <Mic
+                        className={`h-3.5 w-3.5 shrink-0 ${SPOTLIGHT_STYLES[roleFilter].icon}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {roleFilter === 'av' && (
+                      <SlidersHorizontal
+                        className={`h-3.5 w-3.5 shrink-0 ${SPOTLIGHT_STYLES[roleFilter].icon}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {roleFilter === 'video' && (
+                      <Video
+                        className={`h-3.5 w-3.5 shrink-0 ${SPOTLIGHT_STYLES[roleFilter].icon}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider ${SPOTLIGHT_STYLES[roleFilter].label}`}
+                    >
+                      {getRoleOption(roleFilter).noteLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs sm:text-[13px] font-medium leading-relaxed text-slate-100">
+                    {getCueNoteForRole(nextUpCue, roleFilter) ||
+                      getRoleOption(roleFilter).emptyNoteText}
                   </p>
                 </div>
-                <div className="flex items-start gap-2">
-                  <Mic
-                    className="mt-0.5 h-3.5 w-3.5 text-cyan-400/90 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <p className="text-slate-400 line-clamp-1 leading-relaxed">{nextUpCue.mcCue}</p>
+              ) : (
+                <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3 text-xs">
+                  <div className="flex items-start gap-2">
+                    <SlidersHorizontal
+                      className="mt-0.5 h-3.5 w-3.5 text-amber-400/90 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <p className="text-slate-300 line-clamp-2 leading-relaxed">
+                      {nextUpCue.stageAvNote}
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Mic
+                      className="mt-0.5 h-3.5 w-3.5 text-cyan-400/90 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <p className="text-slate-400 line-clamp-1 leading-relaxed">{nextUpCue.mcCue}</p>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <button

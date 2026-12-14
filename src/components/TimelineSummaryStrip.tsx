@@ -1,26 +1,33 @@
 import { PanelRightOpen, Plus, Sparkles } from 'lucide-react';
-import { DrawerMode, EventTimingSummary, RunSheetEvent } from '../types/runsheet';
+import { CrewRoleFilter, DrawerMode, EventTimingSummary, RunSheetEvent } from '../types/runsheet';
+import { ExportPrintMenu } from './ExportPrintMenu';
 
 interface TimelineSummaryStripProps {
   event: RunSheetEvent;
   summary: EventTimingSummary;
   drawerMode: DrawerMode;
+  roleFilter: CrewRoleFilter;
   hasActiveDisruption: boolean;
   onAddCue: () => void;
   onOpenSmartImport: () => void;
   onOpenEditor: () => void;
   onOpenRecoveryPack: () => void;
+  onDownloadMarkdown: () => void;
+  onPrintRunSheet: () => void;
 }
 
 export function TimelineSummaryStrip({
   event,
   summary,
   drawerMode,
+  roleFilter,
   hasActiveDisruption,
   onAddCue,
   onOpenSmartImport,
   onOpenEditor,
   onOpenRecoveryPack,
+  onDownloadMarkdown,
+  onPrintRunSheet,
 }: TimelineSummaryStripProps) {
   const bufferLabel = summary.isOverHardStop
     ? `${Math.abs(summary.bufferMinutes)}m over hard stop`
@@ -55,6 +62,12 @@ export function TimelineSummaryStrip({
               <span>Recovery Pack</span>
             </button>
           )}
+
+          <ExportPrintMenu
+            roleFilter={roleFilter}
+            onDownloadMarkdown={onDownloadMarkdown}
+            onPrintRunSheet={onPrintRunSheet}
+          />
 
           <button
             type="button"

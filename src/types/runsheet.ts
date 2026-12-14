@@ -87,9 +87,29 @@ export interface RecoveryChecklistItem {
   done: boolean;
 }
 
+export type ScheduleFixOperation =
+  | {
+      type: 'trim';
+      cueId: string;
+      newDurationMinutes: number;
+      description?: string;
+    }
+  | {
+      type: 'cut';
+      cueId: string;
+      description?: string;
+    }
+  | {
+      type: 'swap';
+      cueIdA: string;
+      cueIdB: string;
+      description?: string;
+    };
+
 export interface RecoveryScheduleFix {
   summary: string;
   adjustments: string[];
+  operations: ScheduleFixOperation[];
   beforeEndTime: string;
   afterEndTime: string;
   hardStopTime: string;
@@ -114,13 +134,19 @@ export interface ActiveDisruption {
   tone: RecoveryTone;
   triggeredAtIso: string;
   pack: RecoveryPack | null;
+  reflowApplied?: boolean;
+  preReflowCues?: CueItem[] | null;
+  reflowedCueIds?: string[];
 }
+
+export type CrewRoleFilter = 'all' | 'mc' | 'av' | 'video';
 
 export interface PersistedRunSheetState {
   version: number;
   activeEventId: string;
   demoMode: boolean;
   recoveryTone: RecoveryTone;
+  roleFilter: CrewRoleFilter;
   selectedCueIdByEvent: Record<string, string>;
   liveRuntimeByEvent: Record<string, EventLiveRuntime>;
   activeDisruptionByEvent: Record<string, ActiveDisruption | null>;

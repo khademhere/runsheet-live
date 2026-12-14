@@ -237,7 +237,9 @@ export function DisruptionConsoleModal({
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
                 Quick-Trigger Campus Emergencies
               </h3>
-              <span className="text-[11px] text-slate-500">Shifts timeline immediately</span>
+              <span className="text-[11px] text-cyan-300/90">
+                Shifts timeline + live AI recovery pack
+              </span>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -396,11 +398,11 @@ export function DisruptionConsoleModal({
                   disabled={customTitle.trim().length === 0}
                   className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-red-400/70 bg-gradient-to-r from-amber-600 to-red-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors hover:from-amber-500 hover:to-red-500 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
                 >
-                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
                     {customDelay > 0
-                      ? `Log Disruption & Shift +${customDelay}m`
-                      : 'Log Disruption Alert'}
+                      ? `Shift +${customDelay}m & Generate AI Plan`
+                      : 'Log Alert & Generate AI Plan'}
                   </span>
                 </button>
               </div>
